@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="出席管理">
-    <meta name="theme-color" content="#282c34">
+    <meta name="theme-color" content="#1e2228">
     <title>授業・学生別 出席管理アプリ</title>
 
     <!-- Tailwind CSS CDN -->
@@ -44,7 +44,8 @@
     <!-- ================================================================= -->
     <!-- トップバー -->
     <!-- ================================================================= -->
-    <header class="bg-[#1e2228] border-b border-borderDark px-3 pt-2 flex flex-wrap items-end justify-between gap-2">
+    <header style="padding-top: calc(env(safe-area-inset-top, 0px) + 24px);"
+        class="bg-[#1e2228] border-b border-borderDark px-3 flex flex-wrap items-end justify-between gap-2">
         <!-- 左：画面切り替えタブ -->
         <nav class="flex items-end gap-0.5 overflow-x-auto max-w-full" aria-label="画面切り替えタブ">
             <button type="button" data-tab="tab-class"
