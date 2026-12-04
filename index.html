@@ -36,8 +36,6 @@
             }
         };
     </script>
-    <!-- Microsoft 認証ライブラリ (MSAL.js) -->
-    <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
 </head>
 <body class="bg-bgDark text-textLight font-sans min-h-screen flex flex-col select-none sm:select-auto overflow-x-hidden">
 
@@ -62,29 +60,25 @@
             </button>
         </nav>
 
-        <!-- 右：OneDrive同期＆データ入出力 -->
+        <!-- 右：OneDriveフォルダ連携＆データ入出力（クライアントID不要） -->
         <div class="flex flex-wrap items-center gap-1.5 pb-1.5">
-            <span id="saveIndicator" class="text-[11px] text-textMuted mr-1 flex items-center gap-1">
-                <span id="saveDot" class="inline-block w-2 h-2 rounded-full bg-textMuted"></span>
-                <span id="saveIndicatorText">OneDrive 未接続</span>
+            <span class="text-[11px] text-textMuted mr-1 flex items-center gap-1">
+                <span class="inline-block w-2 h-2 rounded-full bg-statusGreen"></span>
+                <span>端末内自動保存</span>
             </span>
-            <button type="button" id="btnCloudModal" title="MicrosoftアカウントでOneDriveへ自動保存・同期"
-                class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark text-white text-xs font-medium px-2.5 py-1.5 rounded transition cursor-pointer">
-                OneDrive同期
-            </button>
-            <button type="button" id="btnExportTxt" title="Windows C#アプリ互換のテキスト形式で保存"
-                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
-                TXT保存(PC互換)
+            <label for="inputImportFile" title="OneDriveの attendance_table_data.txt または JSON を読み込み"
+                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs font-medium px-3 py-1.5 rounded transition cursor-pointer">
+                📂 OneDriveから読込
+            </label>
+            <input type="file" id="inputImportFile" accept=".txt,.json" class="hidden">
+            <button type="button" id="btnExportTxt" title="iPadの共有メニューからOneDriveへ直接保存（PC互換TXT形式）"
+                class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark text-white text-xs font-bold px-3 py-1.5 rounded transition cursor-pointer">
+                📤 OneDriveへ保存
             </button>
             <button type="button" id="btnExportJson" title="JSON形式でバックアップ保存"
                 class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
                 JSON保存
             </button>
-            <label for="inputImportFile" title="attendance_table_data.txt または JSON を読み込み"
-                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
-                データ読込
-            </label>
-            <input type="file" id="inputImportFile" accept=".txt,.json" class="hidden">
         </div>
     </header>
 
@@ -349,85 +343,6 @@
         </div>
     </div>
 
-    <!-- OneDrive（Microsoftアカウント）同期設定モーダル -->
-    <div id="cloudModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50 p-4">
-        <div class="bg-bgSurface border border-borderDark rounded-md max-w-lg w-full p-5 shadow-2xl space-y-4">
-            <div class="flex items-center justify-between border-b border-borderDark pb-2.5">
-                <h3 class="text-base font-bold text-textLight">OneDrive クラウド同期（Microsoftアカウント）</h3>
-                <button type="button" id="btnCloseCloudModal"
-                    class="text-textMuted hover:text-textLight text-lg leading-none px-1.5 cursor-pointer">×</button>
-            </div>
-
-            <div class="bg-bgDark border border-borderDark rounded p-3 text-xs sm:text-sm space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-textMuted">接続ステータス:</span>
-                    <span id="cloudStatusDetail" class="font-bold text-textMuted">未接続</span>
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-textMuted">サインイン中アカウント:</span>
-                    <span id="cloudAccountLabel" class="text-accentTextBlue font-medium break-all text-right">未サインイン</span>
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-textMuted">OneDrive 保存先:</span>
-                    <span class="text-textLight font-mono text-[11px]">/AttendanceManager/attendance_data.json</span>
-                </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-                <button type="button" id="btnMsLogin"
-                    class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark rounded px-4 py-2 text-sm font-bold text-white transition cursor-pointer">
-                    Microsoftアカウントでサインイン
-                </button>
-                <button type="button" id="btnMsLogout"
-                    class="hidden bg-bgButton hover:bg-[#6a3b40] border border-borderDark rounded px-3.5 py-2 text-sm text-textLight transition cursor-pointer">
-                    サインアウト
-                </button>
-                <button type="button" id="btnForceCloudPull"
-                    class="hidden bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-2 text-xs sm:text-sm text-textLight transition cursor-pointer">
-                    OneDriveから再読込
-                </button>
-                <button type="button" id="btnForceCloudSave"
-                    class="hidden bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-2 text-xs sm:text-sm text-textLight transition cursor-pointer">
-                    今すぐOneDriveへ保存
-                </button>
-            </div>
-
-            <div class="space-y-2 pt-2 border-t border-borderDark">
-                <label for="txtMsClientId" class="block text-xs sm:text-sm font-bold text-textLight">
-                    アプリ（クライアント）ID
-                </label>
-                <p class="text-xs text-textMuted leading-relaxed">
-                    Microsoft Entra 管理センターで発行した「アプリケーション（クライアント）ID」を設定します。<code class="text-textLight">index.html</code> 内の <code class="text-textLight">MICROSOFT_CLIENT_ID</code> に直接貼り付けておくと、iPad等でも入力不要ですぐサインインできます。
-                </p>
-                <div class="flex flex-wrap gap-2">
-                    <input type="text" id="txtMsClientId" placeholder="例: 12345678-abcd-efgh-ijkl-1234567890ab"
-                        class="flex-1 min-w-[200px] bg-bgDark border border-borderDark rounded px-3 py-1.5 text-xs sm:text-sm font-mono text-textLight placeholder:text-textMuted">
-                    <button type="button" id="btnSaveClientId"
-                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3.5 py-1.5 text-xs sm:text-sm text-textLight transition cursor-pointer">
-                        IDを適用
-                    </button>
-                </div>
-                <div class="bg-bgDark/70 border border-borderDark/70 rounded p-2.5 text-[11px] text-textMuted space-y-1">
-                    <div>Microsoft 側の「リダイレクト URI（シングルページ アプリケーション）」に登録するURL：</div>
-                    <div class="flex items-center justify-between gap-2">
-                        <code id="lblRedirectUri" class="text-accentTextBlue break-all select-all"></code>
-                        <button type="button" id="btnCopyRedirectUri"
-                            class="shrink-0 bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-2 py-1 text-[11px] text-textLight cursor-pointer">
-                            コピー
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="flex items-center justify-end pt-2 border-t border-borderDark">
-                <button type="button" id="btnCloseCloudModalFooter"
-                    class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-4 py-1.5 text-sm text-textLight transition cursor-pointer">
-                    閉じる
-                </button>
-            </div>
-        </div>
-    </div>
-
     <!-- トースト通知 -->
     <div id="toast"
         class="fixed bottom-4 right-4 bg-bgHeader border border-borderDark text-textLight text-xs sm:text-sm px-4 py-2.5 rounded shadow-xl opacity-0 pointer-events-none transition-opacity duration-200 z-50">
@@ -435,14 +350,9 @@
 
     <script>
         // =================================================================
-        // Microsoft（OneDrive）同期設定
+        // ローカル保存設定
         // =================================================================
-        const MICROSOFT_CLIENT_ID = "";
-        const ONEDRIVE_FILE_PATH = "AttendanceManager/attendance_data.json";
-        const GRAPH_SCOPES = ["User.Read", "Files.ReadWrite"];
-
         const LOCAL_STORAGE_KEY = "attendance_manager_ms_local_v1";
-        const CLIENT_ID_STORAGE_KEY = "attendance_manager_ms_client_id";
 
         // =================================================================
         // アプリケーション状態
@@ -462,10 +372,6 @@
         let selectedStudentTab2 = null;
         let selectedStudentTab3 = null;
         let selectedClassTab3 = null;
-
-        let msalInstance = null;
-        let msAccount = null;
-        let cloudSaveTimer = null;
 
         // =================================================================
         // ユーティリティ
@@ -699,13 +605,6 @@
 
         function saveData() {
             saveLocalData();
-            if (msAccount) {
-                updateSyncStatus('saving', 'OneDrive 同期中...');
-                clearTimeout(cloudSaveTimer);
-                cloudSaveTimer = setTimeout(() => {
-                    saveToOneDrive(true);
-                }, 600);
-            }
         }
 
         function loadSampleData() {
@@ -825,189 +724,6 @@
                 });
             });
             return lines.join('\r\n');
-        }
-
-        // =================================================================
-        // Microsoft OneDrive（MSAL.js + Graph API）連携
-        // =================================================================
-        function getEffectiveClientId() {
-            if (MICROSOFT_CLIENT_ID && MICROSOFT_CLIENT_ID.trim()) {
-                return MICROSOFT_CLIENT_ID.trim();
-            }
-            try {
-                return (localStorage.getItem(CLIENT_ID_STORAGE_KEY) || '').trim();
-            } catch (e) {
-                return '';
-            }
-        }
-
-        function getRedirectUri() {
-            return window.location.origin + window.location.pathname;
-        }
-
-        function updateSyncStatus(mode, text) {
-            const dot = document.getElementById('saveDot');
-            const label = document.getElementById('saveIndicatorText');
-            const detail = document.getElementById('cloudStatusDetail');
-            const accountEl = document.getElementById('cloudAccountLabel');
-
-            const btnLogin = document.getElementById('btnMsLogin');
-            const btnLogout = document.getElementById('btnMsLogout');
-            const btnPull = document.getElementById('btnForceCloudPull');
-            const btnSave = document.getElementById('btnForceCloudSave');
-
-            if (label) label.textContent = text;
-            if (detail) detail.textContent = text;
-
-            if (dot) {
-                dot.className = 'inline-block w-2 h-2 rounded-full ' + (
-                    mode === 'connected' ? 'bg-statusGreen' :
-                    mode === 'saving' ? 'bg-[#ffd778] animate-pulse' :
-                    mode === 'error' ? 'bg-[#ff7d82]' : 'bg-textMuted'
-                );
-            }
-
-            if (msAccount) {
-                if (accountEl) accountEl.textContent = msAccount.username || msAccount.name || 'サインイン済み';
-                btnLogin.classList.add('hidden');
-                btnLogout.classList.remove('hidden');
-                btnPull.classList.remove('hidden');
-                btnSave.classList.remove('hidden');
-            } else {
-                if (accountEl) accountEl.textContent = '未サインイン';
-                btnLogin.classList.remove('hidden');
-                btnLogout.classList.add('hidden');
-                btnPull.classList.add('hidden');
-                btnSave.classList.add('hidden');
-            }
-        }
-
-        async function initMsal() {
-            const clientId = getEffectiveClientId();
-            document.getElementById('txtMsClientId').value = clientId;
-            document.getElementById('lblRedirectUri').textContent = getRedirectUri();
-
-            if (!clientId || typeof msal === 'undefined') {
-                msalInstance = null;
-                msAccount = null;
-                updateSyncStatus('disconnected', 'OneDrive 未接続');
-                return;
-            }
-
-            try {
-                msalInstance = new msal.PublicClientApplication({
-                    auth: {
-                        clientId: clientId,
-                        authority: 'https://login.microsoftonline.com/common',
-                        redirectUri: getRedirectUri()
-                    },
-                    cache: {
-                        cacheLocation: 'localStorage',
-                        storeAuthStateInCookie: false
-                    }
-                });
-
-                const redirectRes = await msalInstance.handleRedirectPromise();
-                if (redirectRes && redirectRes.account) {
-                    msAccount = redirectRes.account;
-                    msalInstance.setActiveAccount(msAccount);
-                } else {
-                    const accounts = msalInstance.getAllAccounts();
-                    if (accounts.length > 0) {
-                        msAccount = accounts[0];
-                        msalInstance.setActiveAccount(msAccount);
-                    }
-                }
-
-                if (msAccount) {
-                    updateSyncStatus('saving', 'OneDrive 読込中...');
-                    await loadFromOneDrive(true);
-                } else {
-                    updateSyncStatus('disconnected', 'OneDrive 未サインイン');
-                }
-            } catch (err) {
-                console.error(err);
-                updateSyncStatus('error', '認証初期化エラー');
-            }
-        }
-
-        async function acquireGraphToken() {
-            if (!msalInstance || !msAccount) return null;
-            try {
-                const res = await msalInstance.acquireTokenSilent({
-                    scopes: GRAPH_SCOPES,
-                    account: msAccount
-                });
-                return res.accessToken;
-            } catch (e) {
-                await msalInstance.acquireTokenRedirect({
-                    scopes: GRAPH_SCOPES,
-                    account: msAccount
-                });
-                return null;
-            }
-        }
-
-        async function loadFromOneDrive(silent = false) {
-            const token = await acquireGraphToken();
-            if (!token) return;
-
-            try {
-                const url = `https://graph.microsoft.com/v1.0/me/drive/root:/${ONEDRIVE_FILE_PATH}:/content`;
-                const res = await fetch(url, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-
-                if (res.status === 404) {
-                    // OneDriveにまだファイルが無ければ現在のデータを初回アップロード
-                    await saveToOneDrive(true);
-                    return;
-                }
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-                const parsed = await res.json();
-                if (parsed && typeof parsed === 'object' && parsed.classData) {
-                    state = {
-                        classData: parsed.classData || {},
-                        classOrder: Array.isArray(parsed.classOrder) ? parsed.classOrder : Object.keys(parsed.classData || {}),
-                        studentMaster: Array.isArray(parsed.studentMaster) ? parsed.studentMaster : [],
-                        studentEarnedCredits: parsed.studentEarnedCredits || {}
-                    };
-                    saveLocalData();
-                    switchTab(activeTab);
-                }
-                updateSyncStatus('connected', 'OneDrive 保存済');
-                if (!silent) showToast('OneDriveから最新データを読み込みました');
-            } catch (err) {
-                console.error(err);
-                updateSyncStatus('error', 'OneDrive 読込エラー');
-                if (!silent) showToast('OneDriveからの読み込みに失敗しました');
-            }
-        }
-
-        async function saveToOneDrive(silent = false) {
-            const token = await acquireGraphToken();
-            if (!token) return;
-
-            try {
-                const url = `https://graph.microsoft.com/v1.0/me/drive/root:/${ONEDRIVE_FILE_PATH}:/content`;
-                const res = await fetch(url, {
-                    method: 'PUT',
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(state, null, 2)
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-                updateSyncStatus('connected', 'OneDrive 保存済');
-                if (!silent) showToast('OneDriveへ保存しました');
-            } catch (err) {
-                console.error(err);
-                updateSyncStatus('error', 'OneDrive 保存エラー');
-                if (!silent) showToast('OneDriveへの保存に失敗しました');
-            }
         }
 
         // =================================================================
@@ -1724,10 +1440,25 @@
                 );
             };
 
-            // TXT保存（PC互換）
-            document.getElementById('btnExportTxt').onclick = () => {
+            // OneDriveへ保存（iPadでは共有シートを直接開き、PCではダウンロード保存）
+            document.getElementById('btnExportTxt').onclick = async () => {
                 try {
-                    const blob = new Blob([buildCSharpTxt()], { type: 'text/plain;charset=utf-8' });
+                    const txtContent = buildCSharpTxt();
+                    const file = new File([txtContent], 'attendance_table_data.txt', { type: 'text/plain' });
+
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        try {
+                            await navigator.share({ files: [file] });
+                            showToast('共有メニューからOneDriveへ保存できます');
+                            return;
+                        } catch (shareErr) {
+                            if (shareErr && shareErr.name === 'AbortError') {
+                                return;
+                            }
+                        }
+                    }
+
+                    const blob = new Blob([txtContent], { type: 'text/plain;charset=utf-8' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
@@ -1738,7 +1469,7 @@
                     URL.revokeObjectURL(url);
                     showToast('PC互換TXT（attendance_table_data.txt）を保存しました');
                 } catch (err) {
-                    showToast('TXTの保存に失敗しました');
+                    showToast('ファイルの保存に失敗しました');
                 }
             };
 
@@ -1805,68 +1536,12 @@
                 reader.readAsText(file);
                 e.target.value = '';
             };
-
-            // OneDrive 同期モーダル操作
-            const cloudModal = document.getElementById('cloudModal');
-            document.getElementById('btnCloudModal').onclick = () => {
-                cloudModal.classList.remove('hidden');
-                cloudModal.classList.add('flex');
-            };
-            const closeCloudModal = () => {
-                cloudModal.classList.add('hidden');
-                cloudModal.classList.remove('flex');
-            };
-            document.getElementById('btnCloseCloudModal').onclick = closeCloudModal;
-            document.getElementById('btnCloseCloudModalFooter').onclick = closeCloudModal;
-
-            document.getElementById('btnSaveClientId').onclick = async () => {
-                const id = document.getElementById('txtMsClientId').value.trim();
-                try {
-                    localStorage.setItem(CLIENT_ID_STORAGE_KEY, id);
-                } catch (e) {}
-                await initMsal();
-                showToast(id ? 'クライアントIDを適用しました' : 'クライアントIDをクリアしました');
-            };
-
-            document.getElementById('btnCopyRedirectUri').onclick = async () => {
-                try {
-                    await navigator.clipboard.writeText(getRedirectUri());
-                    showToast('リダイレクトURIをコピーしました');
-                } catch (e) {
-                    showToast('URLを手動で選択してコピーしてください');
-                }
-            };
-
-            document.getElementById('btnMsLogin').onclick = async () => {
-                if (!msalInstance) {
-                    showToast('先に「アプリ（クライアント）ID」を入力して「IDを適用」を押してください。');
-                    return;
-                }
-                try {
-                    await msalInstance.loginRedirect({ scopes: GRAPH_SCOPES });
-                } catch (err) {
-                    showToast('サインインの開始に失敗しました');
-                }
-            };
-
-            document.getElementById('btnMsLogout').onclick = async () => {
-                if (!msalInstance || !msAccount) return;
-                try {
-                    await msalInstance.logoutRedirect({ account: msAccount });
-                } catch (err) {
-                    msAccount = null;
-                    updateSyncStatus('disconnected', 'サインアウト済み');
-                }
-            };
-
-            document.getElementById('btnForceCloudPull').onclick = () => loadFromOneDrive(false);
-            document.getElementById('btnForceCloudSave').onclick = () => saveToOneDrive(false);
         }
 
         // =================================================================
         // 初期化
         // =================================================================
-        (async function init() {
+        (function init() {
             const today = new Date();
             const yyyy = today.getFullYear();
             const mm = String(today.getMonth() + 1).padStart(2, '0');
@@ -1876,7 +1551,6 @@
             loadLocalData();
             bindEvents();
             switchTab('tab-class');
-            await initMsal();
         })();
     </script>
 </body>
