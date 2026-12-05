@@ -40,7 +40,7 @@
 <body class="bg-bgDark text-textLight font-sans min-h-screen flex flex-col select-none sm:select-auto overflow-x-hidden">
 
     <!-- ================================================================= -->
-    <!-- トップバー -->
+    <!-- トップバー（iPad上部操作用に40px余白確保） -->
     <!-- ================================================================= -->
     <header style="padding-top: calc(env(safe-area-inset-top, 0px) + 40px);"
         class="bg-[#1e2228] border-b border-borderDark px-3 flex flex-wrap items-end justify-between gap-2">
@@ -60,24 +60,29 @@
             </button>
         </nav>
 
-        <!-- 右：OneDriveフォルダ連携＆データ入出力（クライアントID不要） -->
+        <!-- 右：Google スプレッドシート自動同期 & バックアップ -->
         <div class="flex flex-wrap items-center gap-1.5 pb-1.5">
-            <span class="text-[11px] text-textMuted mr-1 flex items-center gap-1">
-                <span class="inline-block w-2 h-2 rounded-full bg-statusGreen"></span>
-                <span>端末内自動保存</span>
-            </span>
-            <label for="inputImportFile" title="OneDriveの attendance_table_data.txt または JSON を読み込み"
+            <div id="syncStatusBadge"
+                class="text-[11px] bg-bgSurface border border-borderDark rounded px-2.5 py-1.5 text-textMuted flex items-center gap-1.5">
+                <span id="syncStatusDot" class="inline-block w-2 h-2 rounded-full bg-gray-400"></span>
+                <span id="syncStatusText">シート未設定（端末保存）</span>
+            </div>
+            <button type="button" id="btnPullSheet" title="スプレッドシートから最新データを今すぐ取得"
                 class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs font-medium px-3 py-1.5 rounded transition cursor-pointer">
-                📂 OneDriveから読込
+                🔄 最新読込
+            </button>
+            <button type="button" id="btnOpenSyncModal" title="Google スプレッドシート（Apps Script URL）の接続設定"
+                class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark text-white text-xs font-bold px-3 py-1.5 rounded transition cursor-pointer">
+                ☁️ シート連携設定
+            </button>
+            <label for="inputImportFile" title="ローカルの TXT / JSON ファイルを読み込み"
+                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
+                📂 読込
             </label>
             <input type="file" id="inputImportFile" accept=".txt,.json" class="hidden">
-            <button type="button" id="btnExportTxt" title="iPadの共有メニューからOneDriveへ直接保存（PC互換TXT形式）"
-                class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark text-white text-xs font-bold px-3 py-1.5 rounded transition cursor-pointer">
-                📤 OneDriveへ保存
-            </button>
-            <button type="button" id="btnExportJson" title="JSON形式でバックアップ保存"
+            <button type="button" id="btnExportTxt" title="PC互換TXT形式でバックアップ保存"
                 class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
-                JSON保存
+                💾 TXT保存
             </button>
         </div>
     </header>
@@ -158,7 +163,7 @@
                 <div class="bg-bgSurface border border-borderDark rounded overflow-x-auto flex-1 min-h-[340px] lg:min-h-[430px] flex flex-col">
                     <table id="dgvTable" class="w-full border-collapse text-sm text-center"></table>
                     <div id="emptyClassGuide" class="hidden flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
-                        <p class="text-sm text-textMuted">授業がまだ登録されていません。「履修一括登録」タブから追加するか、データファイルを読み込んでください。</p>
+                        <p class="text-sm text-textMuted">授業がまだ登録されていません。「☁️ シート連携設定」からスプレッドシートと接続するか、「履修一括登録」タブから追加してください。</p>
                         <button type="button" id="btnLoadSample"
                             class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark rounded px-4 py-2 text-sm font-bold text-white transition cursor-pointer">
                             サンプルデータを入れて試す
@@ -325,6 +330,53 @@
 
     </main>
 
+    <!-- ================================================================= -->
+    <!-- Google スプレッドシート連携設定モーダル -->
+    <!-- ================================================================= -->
+    <div id="syncModal" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-50 p-4">
+        <div class="bg-bgSurface border border-borderDark rounded-lg max-w-lg w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-borderDark pb-2.5">
+                <h3 class="text-base font-bold text-textLight">☁️ Google スプレッドシート連携設定</h3>
+                <button type="button" id="btnCloseSyncModal" class="text-textMuted hover:text-white text-lg px-2 cursor-pointer">✕</button>
+            </div>
+
+            <div class="space-y-3 text-xs sm:text-sm">
+                <p class="text-textMuted leading-relaxed">
+                    Google Apps Script で発行した「ウェブアプリ URL」を設定すると、起動時に最新データを自動取得し、出欠を変更するたびにスプレッドシートへ自動保存します。
+                </p>
+
+                <div>
+                    <label for="inputGasUrl" class="block font-bold text-textLight mb-1">Apps Script ウェブアプリ URL</label>
+                    <input type="url" id="inputGasUrl" placeholder="https://script.google.com/macros/s/xxxxx/exec"
+                        class="w-full bg-bgDark border border-borderDark rounded px-3 py-2 text-xs sm:text-sm text-textLight placeholder:text-textMuted">
+                </div>
+
+                <div>
+                    <label for="inputGasToken" class="block font-bold text-textLight mb-1">合言葉（任意・Code.gsのSCRIPT_TOKENと一致させる）</label>
+                    <input type="password" id="inputGasToken" placeholder="未設定の場合は空欄のままでOK"
+                        class="w-full bg-bgDark border border-borderDark rounded px-3 py-2 text-xs sm:text-sm text-textLight placeholder:text-textMuted">
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-borderDark">
+                <button type="button" id="btnClearSyncConfig"
+                    class="bg-bgButton hover:bg-[#6a3b40] border border-borderDark rounded px-3 py-1.5 text-xs text-textLight transition cursor-pointer">
+                    設定を解除
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="btnSaveAndPushSync"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3.5 py-2 text-xs sm:text-sm text-textLight transition cursor-pointer">
+                        保存して今のデータを送信
+                    </button>
+                    <button type="button" id="btnSaveAndPullSync"
+                        class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark rounded px-4 py-2 text-xs sm:text-sm font-bold text-white transition cursor-pointer">
+                        保存してシートから読込
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- カスタム確認ダイアログ -->
     <div id="confirmModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50 p-4">
         <div class="bg-bgSurface border border-borderDark rounded-md max-w-md w-full p-5 shadow-2xl">
@@ -350,9 +402,13 @@
 
     <script>
         // =================================================================
-        // ローカル保存設定
+        // 初期設定（ここにURLを直接書いておくと、どの端末で開いても自動接続します）
         // =================================================================
-        const LOCAL_STORAGE_KEY = "attendance_manager_ms_local_v1";
+        const DEFAULT_GAS_URL = "";
+        const DEFAULT_GAS_TOKEN = "";
+
+        const LOCAL_STORAGE_KEY = "attendance_manager_sheet_local_v1";
+        const SYNC_CONFIG_KEY = "attendance_manager_gas_config_v1";
 
         // =================================================================
         // アプリケーション状態
@@ -364,6 +420,11 @@
             studentEarnedCredits: {}
         };
 
+        let syncConfig = {
+            url: DEFAULT_GAS_URL,
+            token: DEFAULT_GAS_TOKEN
+        };
+
         let activeTab = 'tab-class';
         let selectedClassName = null;
         let selectedDateCol = null;
@@ -372,6 +433,7 @@
         let selectedStudentTab2 = null;
         let selectedStudentTab3 = null;
         let selectedClassTab3 = null;
+        let pushTimer = null;
 
         // =================================================================
         // ユーティリティ
@@ -394,7 +456,21 @@
             clearTimeout(toast._timer);
             toast._timer = setTimeout(() => {
                 toast.classList.add('opacity-0');
-            }, 2600);
+            }, 2800);
+        }
+
+        function updateSyncBadge(mode, text) {
+            const dot = document.getElementById('syncStatusDot');
+            const label = document.getElementById('syncStatusText');
+            if (!dot || !label) return;
+
+            dot.className = 'inline-block w-2 h-2 rounded-full ';
+            if (mode === 'ok') dot.className += 'bg-statusGreen';
+            else if (mode === 'busy') dot.className += 'bg-yellow-400 animate-pulse';
+            else if (mode === 'error') dot.className += 'bg-red-400';
+            else dot.className += 'bg-gray-400';
+
+            label.textContent = text;
         }
 
         function showConfirm(title, message, onConfirm) {
@@ -439,6 +515,130 @@
                 });
             });
             return [...state.studentMaster];
+        }
+
+        // =================================================================
+        // Google スプレッドシート同期（GAS API通信）
+        // =================================================================
+        function loadSyncConfig() {
+            try {
+                const raw = localStorage.getItem(SYNC_CONFIG_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.url) {
+                        syncConfig.url = parsed.url.trim();
+                        syncConfig.token = (parsed.token || "").trim();
+                    }
+                }
+            } catch (e) {
+                // ignore
+            }
+            if (syncConfig.url) {
+                updateSyncBadge('ok', 'シート連携中');
+            } else {
+                updateSyncBadge('none', 'シート未設定（端末保存）');
+            }
+        }
+
+        function saveSyncConfig(url, token) {
+            syncConfig.url = (url || "").trim();
+            syncConfig.token = (token || "").trim();
+            try {
+                if (syncConfig.url) {
+                    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+                } else {
+                    localStorage.removeItem(SYNC_CONFIG_KEY);
+                }
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        async function pullFromSpreadsheet(silent = false) {
+            if (!syncConfig.url) {
+                if (!silent) {
+                    document.getElementById('btnOpenSyncModal').click();
+                    showToast('先にスプレッドシートのURLを設定してください');
+                }
+                return false;
+            }
+
+            updateSyncBadge('busy', 'シートから読込中...');
+            try {
+                const sep = syncConfig.url.includes('?') ? '&' : '?';
+                const requestUrl = `${syncConfig.url}${sep}token=${encodeURIComponent(syncConfig.token)}&t=${Date.now()}`;
+                const res = await fetch(requestUrl, { method: 'GET' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const json = await res.json();
+                if (json.status !== 'ok') {
+                    throw new Error(json.message || '読込エラー');
+                }
+
+                if (json.data && json.data.trim() !== "") {
+                    state = parseCSharpTxt(json.data);
+                    selectedClassName = null;
+                    selectedDateCol = null;
+                    selectedStudentRowTab1 = null;
+                    selectedStudentTab2 = null;
+                    selectedStudentTab3 = null;
+                    selectedClassTab3 = null;
+                    saveLocalData();
+                    switchTab(activeTab);
+                }
+
+                const timeLabel = json.updatedAt ? json.updatedAt.split(' ')[1] || json.updatedAt : '完了';
+                updateSyncBadge('ok', `同期済 (${timeLabel})`);
+                if (!silent) showToast('スプレッドシートから最新データを読み込みました');
+                return true;
+            } catch (err) {
+                updateSyncBadge('error', '読込エラー');
+                if (!silent) showToast(`スプレッドシート読込失敗: ${err.message}`);
+                return false;
+            }
+        }
+
+        async function pushToSpreadsheet(silent = true) {
+            if (!syncConfig.url) return false;
+
+            updateSyncBadge('busy', 'シートへ保存中...');
+            try {
+                const txtContent = buildCSharpTxt();
+                const res = await fetch(syncConfig.url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'text/plain;charset=utf-8'
+                    },
+                    body: JSON.stringify({
+                        token: syncConfig.token,
+                        data: txtContent
+                    })
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const json = await res.json();
+                if (json.status !== 'ok') {
+                    throw new Error(json.message || '保存エラー');
+                }
+
+                const timeLabel = json.updatedAt ? json.updatedAt.split(' ')[1] || json.updatedAt : '完了';
+                updateSyncBadge('ok', `同期済 (${timeLabel})`);
+                if (!silent) showToast('スプレッドシートへ保存しました');
+                return true;
+            } catch (err) {
+                updateSyncBadge('error', '保存エラー');
+                showToast(`スプレッドシート保存失敗: ${err.message}`);
+                return false;
+            }
+        }
+
+        function schedulePushToSpreadsheet() {
+            if (!syncConfig.url) return;
+            updateSyncBadge('busy', '保存待機中...');
+            clearTimeout(pushTimer);
+            pushTimer = setTimeout(() => {
+                pushToSpreadsheet(true);
+            }, 700);
         }
 
         // =================================================================
@@ -575,13 +775,13 @@
         }
 
         // =================================================================
-        // 保存・読込（ローカル & OneDrive 自動同期）
+        // 保存・読込（ローカル & スプレッドシート自動同期）
         // =================================================================
         function saveLocalData() {
             try {
                 localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
             } catch (e) {
-                // ignore storage quota or sandbox errors
+                // ignore
             }
         }
 
@@ -599,12 +799,13 @@
                     };
                 }
             } catch (e) {
-                // ignore parse errors
+                // ignore
             }
         }
 
         function saveData() {
             saveLocalData();
+            schedulePushToSpreadsheet();
         }
 
         function loadSampleData() {
@@ -1181,6 +1382,52 @@
 
             document.getElementById('btnLoadSample').onclick = loadSampleData;
 
+            // スプレッドシート連携モーダル制御
+            const syncModal = document.getElementById('syncModal');
+            document.getElementById('btnOpenSyncModal').onclick = () => {
+                document.getElementById('inputGasUrl').value = syncConfig.url || '';
+                document.getElementById('inputGasToken').value = syncConfig.token || '';
+                syncModal.classList.remove('hidden');
+                syncModal.classList.add('flex');
+            };
+            document.getElementById('btnCloseSyncModal').onclick = () => {
+                syncModal.classList.add('hidden');
+                syncModal.classList.remove('flex');
+            };
+            document.getElementById('btnClearSyncConfig').onclick = () => {
+                saveSyncConfig('', '');
+                updateSyncBadge('none', 'シート未設定（端末保存）');
+                syncModal.classList.add('hidden');
+                syncModal.classList.remove('flex');
+                showToast('スプレッドシート連携を解除しました');
+            };
+            document.getElementById('btnSaveAndPullSync').onclick = async () => {
+                const url = document.getElementById('inputGasUrl').value.trim();
+                const token = document.getElementById('inputGasToken').value.trim();
+                if (!url) {
+                    showToast('ウェブアプリ URL を入力してください');
+                    return;
+                }
+                saveSyncConfig(url, token);
+                syncModal.classList.add('hidden');
+                syncModal.classList.remove('flex');
+                await pullFromSpreadsheet(false);
+            };
+            document.getElementById('btnSaveAndPushSync').onclick = async () => {
+                const url = document.getElementById('inputGasUrl').value.trim();
+                const token = document.getElementById('inputGasToken').value.trim();
+                if (!url) {
+                    showToast('ウェブアプリ URL を入力してください');
+                    return;
+                }
+                saveSyncConfig(url, token);
+                syncModal.classList.add('hidden');
+                syncModal.classList.remove('flex');
+                await pushToSpreadsheet(false);
+            };
+
+            document.getElementById('btnPullSheet').onclick = () => pullFromSpreadsheet(false);
+
             // タブ1：出欠ロック切り替えボタン
             document.getElementById('btnToggleAttendanceLock').onclick = () => {
                 isAttendanceLocked = !isAttendanceLocked;
@@ -1440,24 +1687,10 @@
                 );
             };
 
-            // OneDriveへ保存（iPadでは共有シートを直接開き、PCではダウンロード保存）
-            document.getElementById('btnExportTxt').onclick = async () => {
+            // TXTバックアップ保存
+            document.getElementById('btnExportTxt').onclick = () => {
                 try {
                     const txtContent = buildCSharpTxt();
-                    const file = new File([txtContent], 'attendance_table_data.txt', { type: 'text/plain' });
-
-                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                        try {
-                            await navigator.share({ files: [file] });
-                            showToast('共有メニューからOneDriveへ保存できます');
-                            return;
-                        } catch (shareErr) {
-                            if (shareErr && shareErr.name === 'AbortError') {
-                                return;
-                            }
-                        }
-                    }
-
                     const blob = new Blob([txtContent], { type: 'text/plain;charset=utf-8' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
@@ -1470,24 +1703,6 @@
                     showToast('PC互換TXT（attendance_table_data.txt）を保存しました');
                 } catch (err) {
                     showToast('ファイルの保存に失敗しました');
-                }
-            };
-
-            // JSON保存
-            document.getElementById('btnExportJson').onclick = () => {
-                try {
-                    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = 'attendance_data.json';
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                    showToast('JSONファイルを保存しました');
-                } catch (err) {
-                    showToast('JSONの保存に失敗しました');
                 }
             };
 
@@ -1541,16 +1756,21 @@
         // =================================================================
         // 初期化
         // =================================================================
-        (function init() {
+        (async function init() {
             const today = new Date();
             const yyyy = today.getFullYear();
             const mm = String(today.getMonth() + 1).padStart(2, '0');
             const dd = String(today.getDate()).padStart(2, '0');
             document.getElementById('dtpDate').value = `${yyyy}-${mm}-${dd}`;
 
+            loadSyncConfig();
             loadLocalData();
             bindEvents();
             switchTab('tab-class');
+
+            if (syncConfig.url) {
+                await pullFromSpreadsheet(true);
+            }
         })();
     </script>
 </body>
