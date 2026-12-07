@@ -575,13 +575,13 @@
         }
 
         // =================================================================
-        // 保存・読込（ローカル & OneDrive 自動同期）
+        // 保存・読込（ローカル自動保存）
         // =================================================================
         function saveLocalData() {
             try {
                 localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
             } catch (e) {
-                // ignore storage quota or sandbox errors
+                // ストレージ制限時は無視
             }
         }
 
@@ -599,7 +599,7 @@
                     };
                 }
             } catch (e) {
-                // ignore parse errors
+                // パース失敗時は初期状態のまま継続
             }
         }
 
