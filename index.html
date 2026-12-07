@@ -865,6 +865,11 @@ namespace AttendanceManager
 
         private async Task<string> GetStringWithRedirectAsync(string url)
         {
+            if (url.Contains("/edit"))
+            {
+                throw new Exception("編集画面のURL（/edit）が入力されています。「デプロイ」画面で発行された末尾が「/exec」のウェブアプリURLを設定してください。");
+            }
+
             string currentUrl = url;
             for (int i = 0; i < 5; i++)
             {
@@ -888,6 +893,11 @@ namespace AttendanceManager
 
         private async Task<string> PostJsonWithGasRedirectAsync(string url, string jsonPayload)
         {
+            if (url.Contains("/edit"))
+            {
+                throw new Exception("編集画面のURL（/edit）が入力されています。「デプロイ」画面で発行された末尾が「/exec」のウェブアプリURLを設定してください。");
+            }
+
             using (var content = new StringContent(jsonPayload, Encoding.UTF8, "text/plain"))
             using (HttpResponseMessage response = await httpClient.PostAsync(url, content))
             {
@@ -899,6 +909,10 @@ namespace AttendanceManager
                         : new Uri(new Uri(url), response.Headers.Location);
                     // Google Apps Script は POST 処理後に 302 リダイレクトを返すため、リダイレクト先は GET で取得する
                     return await GetStringWithRedirectAsync(nextUri.ToString());
+                }
+                if (response.StatusCode == HttpStatusCode.MethodNotAllowed)
+                {
+                    throw new Exception("Apps Script側でデータ受信（doPost）が有効になっていません。\n① URLの末尾が「/exec」になっているか\n② Code.gs 保存後に「デプロイ」→「デプロイを管理」→鉛筆アイコン→バージョンを「新バージョン」にして再デプロイしたか\nを確認してください。");
                 }
                 response.EnsureSuccessStatusCode();
                 return await response.Content.ReadAsStringAsync();
