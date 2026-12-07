@@ -1,1886 +1,1557 @@
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.IO;
-using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Windows.Forms;
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="出席管理">
+    <meta name="theme-color" content="#1e2228">
+    <title>授業・学生別 出席管理アプリ</title>
 
-namespace AttendanceManager
-{
-    public partial class Form1 : Form
-    {
-        /// <summary>
-        /// 授業ごとの単位数・履修学生・実施日・出欠記録を保持するクラス
-        /// </summary>
-        private class ClassInfo
-        {
-            public int Credits { get; set; } = 2;
-            public List<string> Students { get; set; } = new List<string>();
-            public List<string> Dates { get; set; } = new List<string>();
-            public Dictionary<string, string> Records { get; set; } = new Dictionary<string, string>();
-        }
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        bgDark: '#282c34',
+                        bgSurface: '#343944',
+                        bgHeader: '#3e4451',
+                        bgButton: '#444b5a',
+                        borderDark: '#555d6e',
+                        textLight: '#e6eaf0',
+                        textMuted: '#a5adbc',
+                        accentBlue: '#417dc8',
+                        selectBlue: '#0078d7',
+                        gridSelect: '#4b6991',
+                        accentTextBlue: '#82b9ff',
+                        statusGreen: '#87dc9b',
+                    },
+                    fontFamily: {
+                        sans: ['"Meiryo UI"', '"Hiragino Kaku Gothic ProN"', 'Inter', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
+</head>
+<body class="bg-bgDark text-textLight font-sans min-h-screen flex flex-col select-none sm:select-auto overflow-x-hidden">
 
-        // === 初期接続設定（ここにURLを直接書くとビルド時から自動接続します） ===
-        private const string DefaultGasUrl = "";
-        private const string DefaultGasToken = "";
+    <!-- ================================================================= -->
+    <!-- トップバー -->
+    <!-- ================================================================= -->
+    <header style="padding-top: calc(env(safe-area-inset-top, 0px) + 40px);"
+        class="bg-[#1e2228] border-b border-borderDark px-3 flex flex-wrap items-end justify-between gap-2">
+        <!-- 左：画面切り替えタブ -->
+        <nav class="flex items-end gap-0.5 overflow-x-auto max-w-full" aria-label="画面切り替えタブ">
+            <button type="button" data-tab="tab-class"
+                class="tab-btn px-4 py-2 text-xs sm:text-sm font-medium rounded-t border-t border-l border-r transition whitespace-nowrap cursor-pointer">
+                授業別 出席表
+            </button>
+            <button type="button" data-tab="tab-student"
+                class="tab-btn px-4 py-2 text-xs sm:text-sm font-medium rounded-t border-t border-l border-r transition whitespace-nowrap cursor-pointer">
+                学生別 履修・出席率一覧
+            </button>
+            <button type="button" data-tab="tab-enroll"
+                class="tab-btn px-4 py-2 text-xs sm:text-sm font-medium rounded-t border-t border-l border-r transition whitespace-nowrap cursor-pointer">
+                履修一括登録
+            </button>
+        </nav>
 
-        // === カラーテーマ（落ち着いたダーク配色） ===
-        private readonly Color BgDark = Color.FromArgb(40, 44, 52);
-        private readonly Color BgSurface = Color.FromArgb(52, 57, 68);
-        private readonly Color BgHeader = Color.FromArgb(62, 68, 81);
-        private readonly Color BgButton = Color.FromArgb(68, 75, 90);
-        private readonly Color BorderDark = Color.FromArgb(85, 93, 110);
-        private readonly Color TextLight = Color.FromArgb(230, 234, 240);
-        private readonly Color TextMuted = Color.FromArgb(165, 173, 188);
-        private readonly Color AccentBlue = Color.FromArgb(65, 125, 200);
-        private readonly Color AccentTextBlue = Color.FromArgb(130, 185, 255);
-        private readonly Color StatusGreen = Color.FromArgb(135, 220, 155);
+        <!-- 右：OneDriveフォルダ連携＆データ入出力（クライアントID不要） -->
+        <div class="flex flex-wrap items-center gap-1.5 pb-1.5">
+            <span class="text-[11px] text-textMuted mr-1 flex items-center gap-1">
+                <span class="inline-block w-2 h-2 rounded-full bg-statusGreen"></span>
+                <span>端末内自動保存</span>
+            </span>
+            <label for="inputImportFile" title="OneDriveの attendance_table_data.txt または JSON を読み込み"
+                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs font-medium px-3 py-1.5 rounded transition cursor-pointer">
+                📂 OneDriveから読込
+            </label>
+            <input type="file" id="inputImportFile" accept=".txt,.json" class="hidden">
+            <button type="button" id="btnExportTxt" title="iPadの共有メニューからOneDriveへ直接保存（PC互換TXT形式）"
+                class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark text-white text-xs font-bold px-3 py-1.5 rounded transition cursor-pointer">
+                📤 OneDriveへ保存
+            </button>
+            <button type="button" id="btnExportJson" title="JSON形式でバックアップ保存"
+                class="bg-bgButton hover:bg-[#525a6c] border border-borderDark text-textLight text-xs px-2.5 py-1.5 rounded transition cursor-pointer">
+                JSON保存
+            </button>
+        </div>
+    </header>
 
-        // === アプリケーションデータ ===
-        private readonly Dictionary<string, ClassInfo> classData = new Dictionary<string, ClassInfo>();
-        private readonly List<string> classOrder = new List<string>();
-        private readonly List<string> studentMaster = new List<string>();
-        private readonly Dictionary<string, int> studentEarnedCredits = new Dictionary<string, int>();
+    <!-- ================================================================= -->
+    <!-- メインコンテンツ（3タブ） -->
+    <!-- ================================================================= -->
+    <main class="flex-1 w-full max-w-[1280px] mx-auto p-3 sm:p-4 flex flex-col">
 
-        private readonly string backupFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "attendance_table_data.txt");
-        private readonly string gasConfigFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gas_sync_config.txt");
+        <!-- ============================================================= -->
+        <!-- タブ1：授業別 出席表 -->
+        <!-- ============================================================= -->
+        <section id="tab-class" class="tab-panel flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <!-- 左ペイン：授業一覧 -->
+            <div class="lg:col-span-3 flex flex-col gap-2">
+                <h2 class="text-sm font-bold text-textLight">授業一覧</h2>
+                <div id="lstClasses"
+                    class="bg-bgSurface border border-borderDark rounded flex-1 min-h-[160px] lg:min-h-[470px] overflow-y-auto">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" id="btnMoveClassUpTab1"
+                        class="bg-bgButton hover:bg-[#525a6c] active:bg-bgHeader border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▲ 上へ
+                    </button>
+                    <button type="button" id="btnMoveClassDownTab1"
+                        class="bg-bgButton hover:bg-[#525a6c] active:bg-bgHeader border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▼ 下へ
+                    </button>
+                </div>
+            </div>
 
-        private string gasWebAppUrl = DefaultGasUrl;
-        private string gasSecretToken = DefaultGasToken;
+            <!-- 右ペイン：出席表 -->
+            <div class="lg:col-span-9 flex flex-col gap-2.5 min-w-0">
+                <!-- 1行目：選択中の授業名 + ロック切替 + 単位数編集 -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div id="lblCurrentClass" class="text-sm sm:text-base font-bold text-textLight">
+                        授業を選択してください
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" id="btnToggleAttendanceLock"
+                            class="bg-[#6b4c24] hover:bg-[#7d5a2b] border border-[#d49b4b] rounded px-3 py-1 text-xs sm:text-sm font-bold text-[#ffe2b0] transition cursor-pointer">
+                            🔒 ロック中（タップで解除）
+                        </button>
+                        <label for="nudEditCredits" class="text-sm text-textLight">単位数:</label>
+                        <input type="number" id="nudEditCredits" min="0" max="80" value="2" disabled
+                            class="w-16 bg-bgSurface border border-borderDark rounded px-2 py-1 text-sm text-textLight text-right disabled:opacity-50">
+                        <button type="button" id="btnUpdateCredits" disabled
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1 text-sm text-textLight transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                            単位更新
+                        </button>
+                    </div>
+                </div>
 
-        // Google Apps Script の 302 リダイレクト（POST→GET変換）を手動制御するため AllowAutoRedirect = false に設定
-        private static readonly HttpClient httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(20)
+                <!-- 2行目：日付列追加 + 学生並び順 -->
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input type="date" id="dtpDate" disabled
+                            class="bg-bgSurface border border-borderDark rounded px-2.5 py-1 text-sm text-textLight [color-scheme:dark] disabled:opacity-50">
+                        <button type="button" id="btnAddDate" disabled
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                            日付列を追加
+                        </button>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs sm:text-sm text-textLight">学生の並び順:</span>
+                        <button type="button" id="btnMoveClassStudentUp" disabled
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                            ▲ 上へ
+                        </button>
+                        <button type="button" id="btnMoveClassStudentDown" disabled
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                            ▼ 下へ
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 出席表テーブル -->
+                <div class="bg-bgSurface border border-borderDark rounded overflow-x-auto flex-1 min-h-[340px] lg:min-h-[430px] flex flex-col">
+                    <table id="dgvTable" class="w-full border-collapse text-sm text-center"></table>
+                    <div id="emptyClassGuide" class="hidden flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+                        <p class="text-sm text-textMuted">授業がまだ登録されていません。「履修一括登録」タブから追加するか、データファイルを読み込んでください。</p>
+                        <button type="button" id="btnLoadSample"
+                            class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark rounded px-4 py-2 text-sm font-bold text-white transition cursor-pointer">
+                            サンプルデータを入れて試す
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 下部バー：選択列の日付削除 + 操作ヒント -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button type="button" id="btnDeleteDate" disabled
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-4 py-2 text-sm text-textLight transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                        選択列の日付を削除
+                    </button>
+                    <p id="lblAttendanceHint" class="text-xs sm:text-sm text-[#ffd778]">
+                        🔒 現在ロック中です。出欠を変更するには「🔒 ロック中」を押して解除してください。
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- タブ2：学生別 履修・出席率一覧 -->
+        <!-- ============================================================= -->
+        <section id="tab-student" class="tab-panel hidden flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <!-- 左ペイン：登録学生一覧 -->
+            <div class="lg:col-span-3 flex flex-col gap-2">
+                <h2 class="text-sm font-bold text-textLight">登録学生一覧</h2>
+                <div id="lstAllStudents"
+                    class="bg-bgSurface border border-borderDark rounded flex-1 min-h-[160px] lg:min-h-[470px] overflow-y-auto">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" id="btnMoveStudentUpTab2"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▲ 上へ
+                    </button>
+                    <button type="button" id="btnMoveStudentDownTab2"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▼ 下へ
+                    </button>
+                </div>
+            </div>
+
+            <!-- 右ペイン：学生詳細 -->
+            <div class="lg:col-span-9 flex flex-col gap-2 min-w-0">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div id="lblSelectedStudent" class="text-sm sm:text-base font-bold text-textLight">
+                        学生を選択してください
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label for="nudEarnedCredits" class="text-sm text-textLight">修得済み単位:</label>
+                        <input type="number" id="nudEarnedCredits" min="0" max="300" value="0" disabled
+                            class="w-20 bg-bgSurface border border-borderDark rounded px-2 py-1 text-sm text-textLight text-right disabled:opacity-50">
+                        <button type="button" id="btnUpdateEarnedCredits" disabled
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1 text-sm text-textLight transition disabled:opacity-50 cursor-pointer">
+                            単位更新
+                        </button>
+                    </div>
+                </div>
+
+                <div class="space-y-1">
+                    <div id="lblStudentCreditsSummary" class="text-sm sm:text-base font-bold text-statusGreen min-h-[1.35rem]"></div>
+                    <div id="lblStudentOverall" class="text-xs sm:text-sm text-accentTextBlue min-h-[1.2rem]"></div>
+                </div>
+
+                <div class="bg-bgSurface border border-borderDark rounded overflow-x-auto flex-1 min-h-[340px] lg:min-h-[455px]">
+                    <table id="dgvStudentSummary" class="w-full border-collapse text-sm text-center"></table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- タブ3：履修一括登録 -->
+        <!-- ============================================================= -->
+        <section id="tab-enroll" class="tab-panel hidden flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <!-- 左ペイン：対象学生管理 -->
+            <div class="lg:col-span-3 flex flex-col gap-2">
+                <h2 class="text-sm font-bold text-textLight">対象学生（新規追加 or 選択）</h2>
+                <div class="flex gap-1.5">
+                    <input type="text" id="txtEnrollStudent" placeholder="学生名"
+                        class="flex-1 min-w-0 bg-bgSurface border border-borderDark rounded px-2.5 py-1.5 text-sm text-textLight placeholder:text-textMuted">
+                    <button type="button" id="btnAddStudent"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight whitespace-nowrap transition cursor-pointer">
+                        学生追加
+                    </button>
+                </div>
+                <div id="lstEnrollStudents"
+                    class="bg-bgSurface border border-borderDark rounded flex-1 min-h-[160px] lg:min-h-[385px] overflow-y-auto">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" id="btnMoveStudentUpEnroll"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▲ 上へ
+                    </button>
+                    <button type="button" id="btnMoveStudentDownEnroll"
+                        class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                        ▼ 下へ
+                    </button>
+                </div>
+                <button type="button" id="btnDeleteEnrollStudent"
+                    class="bg-bgButton hover:bg-[#6a3b40] border border-borderDark rounded py-2 text-sm text-textLight transition cursor-pointer">
+                    選択した学生を削除
+                </button>
+            </div>
+
+            <!-- 右ペイン：履修授業チェック & 授業管理 -->
+            <div class="lg:col-span-9 flex flex-col gap-2.5 min-w-0">
+                <div id="lblEnrollTarget" class="text-sm sm:text-base font-bold text-textLight">
+                    学生名を入力または左から選択してください
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <button type="button" id="btnSelectAllClasses"
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight transition cursor-pointer">
+                            すべて選択
+                        </button>
+                        <button type="button" id="btnClearAllClasses"
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-1.5 text-sm text-textLight transition cursor-pointer">
+                            すべて解除
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input type="text" id="txtClassName" placeholder="新規授業名"
+                            class="w-36 sm:w-48 bg-bgSurface border border-borderDark rounded px-2.5 py-1.5 text-sm text-textLight placeholder:text-textMuted">
+                        <label for="nudAddCredits" class="text-sm text-textLight">単位:</label>
+                        <input type="number" id="nudAddCredits" min="0" max="80" value="2"
+                            class="w-16 bg-bgSurface border border-borderDark rounded px-2 py-1.5 text-sm text-textLight text-right">
+                        <button type="button" id="btnAddClass"
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3.5 py-1.5 text-sm text-textLight transition cursor-pointer">
+                            授業追加
+                        </button>
+                    </div>
+                </div>
+
+                <div id="clbEnrollClasses"
+                    class="bg-bgSurface border border-borderDark rounded flex-1 min-h-[240px] lg:min-h-[410px] overflow-y-auto p-1.5 space-y-0.5">
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" id="btnSaveEnroll"
+                            class="bg-accentBlue hover:bg-[#508cd8] border border-borderDark rounded px-5 py-2 text-sm font-bold text-white transition cursor-pointer">
+                            履修をまとめて保存
+                        </button>
+                        <span id="lblEnrollStatus" class="text-xs sm:text-sm text-statusGreen"></span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" id="btnMoveClassUpEnroll"
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-2 text-sm text-textLight transition cursor-pointer">
+                            ▲ 上へ
+                        </button>
+                        <button type="button" id="btnMoveClassDownEnroll"
+                            class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-3 py-2 text-sm text-textLight transition cursor-pointer">
+                            ▼ 下へ
+                        </button>
+                        <button type="button" id="btnDeleteEnrollClass"
+                            class="bg-bgButton hover:bg-[#6a3b40] border border-borderDark rounded px-3.5 py-2 text-sm text-textLight transition cursor-pointer">
+                            選択した授業を削除
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- カスタム確認ダイアログ -->
+    <div id="confirmModal" class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50 p-4">
+        <div class="bg-bgSurface border border-borderDark rounded-md max-w-md w-full p-5 shadow-2xl">
+            <h3 id="confirmModalTitle" class="text-base font-bold text-textLight mb-2">確認</h3>
+            <p id="confirmModalMessage" class="text-sm text-textMuted mb-5 whitespace-pre-line"></p>
+            <div class="flex justify-end gap-2">
+                <button type="button" id="confirmModalCancel"
+                    class="bg-bgButton hover:bg-[#525a6c] border border-borderDark rounded px-4 py-1.5 text-sm text-textLight transition cursor-pointer">
+                    キャンセル
+                </button>
+                <button type="button" id="confirmModalOk"
+                    class="bg-[#b83b44] hover:bg-[#cf4650] border border-borderDark rounded px-4 py-1.5 text-sm font-bold text-white transition cursor-pointer">
+                    削除する
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast"
+        class="fixed bottom-4 right-4 bg-bgHeader border border-borderDark text-textLight text-xs sm:text-sm px-4 py-2.5 rounded shadow-xl opacity-0 pointer-events-none transition-opacity duration-200 z-50">
+    </div>
+
+    <script>
+        // =================================================================
+        // ローカル保存設定
+        // =================================================================
+        const LOCAL_STORAGE_KEY = "attendance_manager_ms_local_v1";
+
+        // =================================================================
+        // アプリケーション状態
+        // =================================================================
+        let state = {
+            classData: {},
+            classOrder: [],
+            studentMaster: [],
+            studentEarnedCredits: {}
         };
 
-        private Label lblSyncStatus;
-        private TabControl tabControl;
+        let activeTab = 'tab-class';
+        let selectedClassName = null;
+        let selectedDateCol = null;
+        let selectedStudentRowTab1 = null;
+        let isAttendanceLocked = true;
+        let selectedStudentTab2 = null;
+        let selectedStudentTab3 = null;
+        let selectedClassTab3 = null;
 
-        // タブ1：授業別 出席表
-        private ListBox lstClasses;
-        private Button btnMoveClassUpTab1;
-        private Button btnMoveClassDownTab1;
-        private Label lblCurrentClass;
-        private Button btnToggleLock;
-        private NumericUpDown nudEditCredits;
-        private Button btnUpdateCredits;
-        private DateTimePicker dtpDate;
-        private Button btnAddDate;
-        private Button btnMoveClassStudentUp;
-        private Button btnMoveClassStudentDown;
-        private Button btnDeleteDate;
-        private DataGridView dgvTable;
-        private Label lblHint;
-        private bool isAttendanceLocked = true;
+        // =================================================================
+        // ユーティリティ
+        // =================================================================
+        const makeKey = (student, date) => `${student}\t${date}`;
 
-        // タブ2：学生別 履修・出席率一覧
-        private ListBox lstAllStudents;
-        private Button btnMoveStudentUpTab2;
-        private Button btnMoveStudentDownTab2;
-        private Label lblSelectedStudent;
-        private NumericUpDown nudEarnedCredits;
-        private Button btnUpdateEarnedCredits;
-        private Label lblStudentCreditsSummary;
-        private Label lblStudentOverall;
-        private DataGridView dgvStudentSummary;
-
-        // タブ3：履修一括登録
-        private TextBox txtEnrollStudent;
-        private Button btnAddStudent;
-        private ListBox lstEnrollStudents;
-        private Button btnMoveStudentUpEnroll;
-        private Button btnMoveStudentDownEnroll;
-        private Button btnDeleteEnrollStudent;
-        private Label lblEnrollTarget;
-        private TextBox txtClassName;
-        private NumericUpDown nudAddCredits;
-        private Button btnAddClass;
-        private CheckedListBox clbEnrollClasses;
-        private Button btnSelectAllClasses;
-        private Button btnClearAllClasses;
-        private Button btnSaveEnroll;
-        private Button btnMoveClassUpEnroll;
-        private Button btnMoveClassDownEnroll;
-        private Button btnDeleteEnrollClass;
-        private Label lblEnrollStatus;
-
-        private string SelectedClassName => lstClasses?.SelectedItem as string;
-        private static string MakeKey(string student, string date) => student + "\t" + date;
-
-        /// <summary>
-        /// コンストラクタ
-        /// </summary>
-        public Form1()
-        {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            InitializeComponent();
-            LoadGasConfig();
-            SetupUI();
-            LoadLocalBackup();
-            RefreshClassList();
-            RefreshStudentList();
-            RefreshEnrollTab();
-
-            this.Shown += async (s, e) =>
-            {
-                if (!string.IsNullOrWhiteSpace(gasWebAppUrl))
-                {
-                    await PullFromSpreadsheetAsync(silent: true);
-                }
-                else
-                {
-                    UpdateSyncStatus("⚪ スプレッドシート未設定（ローカル保存モード）", TextMuted);
-                }
-            };
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
-        private void StyleButton(Button btn, Color? backColor = null)
-        {
-            btn.BackColor = backColor ?? BgButton;
-            btn.ForeColor = TextLight;
-            btn.FlatStyle = FlatStyle.Flat;
-            btn.FlatAppearance.BorderColor = BorderDark;
-            btn.FlatAppearance.BorderSize = 1;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.remove('opacity-0');
+            clearTimeout(toast._timer);
+            toast._timer = setTimeout(() => {
+                toast.classList.add('opacity-0');
+            }, 2600);
         }
 
-        private void StyleDataGridView(DataGridView dgv)
-        {
-            dgv.BackgroundColor = BgSurface;
-            dgv.GridColor = BorderDark;
-            dgv.BorderStyle = BorderStyle.FixedSingle;
-            dgv.EnableHeadersVisualStyles = false;
+        function showConfirm(title, message, onConfirm) {
+            const modal = document.getElementById('confirmModal');
+            document.getElementById('confirmModalTitle').textContent = title;
+            document.getElementById('confirmModalMessage').textContent = message;
 
-            dgv.ColumnHeadersDefaultCellStyle.BackColor = BgHeader;
-            dgv.ColumnHeadersDefaultCellStyle.ForeColor = TextLight;
-            dgv.ColumnHeadersDefaultCellStyle.SelectionBackColor = BgHeader;
-            dgv.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            const btnOk = document.getElementById('confirmModalOk');
+            const btnCancel = document.getElementById('confirmModalCancel');
 
-            dgv.DefaultCellStyle.BackColor = BgSurface;
-            dgv.DefaultCellStyle.ForeColor = TextLight;
-            dgv.DefaultCellStyle.SelectionBackColor = Color.FromArgb(75, 105, 145);
-            dgv.DefaultCellStyle.SelectionForeColor = Color.White;
-            dgv.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            const cleanup = () => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                btnOk.onclick = null;
+                btnCancel.onclick = null;
+            };
+
+            btnOk.onclick = () => {
+                cleanup();
+                onConfirm();
+            };
+            btnCancel.onclick = cleanup;
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
         }
 
-        private void SetupUI()
-        {
-            this.Text = "授業・学生別 出席管理アプリ（スプレッドシート連携版）";
-            this.ClientSize = new Size(980, 656);
-            this.Font = new Font("Meiryo UI", 9.5f);
-            this.BackColor = BgDark;
-            this.ForeColor = TextLight;
-
-            // 上部ツールバー：スプレッドシート同期状態・最新読込・連携設定・ローカルフォルダ
-            Panel topBar = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 36,
-                BackColor = Color.FromArgb(30, 34, 40)
-            };
-
-            lblSyncStatus = new Label
-            {
-                Location = new Point(12, 9),
-                Width = 590,
-                AutoEllipsis = true,
-                ForeColor = TextMuted,
-                Font = new Font("Meiryo UI", 8.5f),
-                Text = "初期化中..."
-            };
-
-            Button btnPullNow = new Button
-            {
-                Text = "🔄 最新読込",
-                Location = new Point(612, 5),
-                Width = 98,
-                Height = 26
-            };
-            StyleButton(btnPullNow);
-            btnPullNow.Click += async (s, e) => await PullFromSpreadsheetAsync(silent: false);
-
-            Button btnSyncSettings = new Button
-            {
-                Text = "☁️ シート連携設定",
-                Location = new Point(716, 5),
-                Width = 132,
-                Height = 26
-            };
-            StyleButton(btnSyncSettings, AccentBlue);
-            btnSyncSettings.Font = new Font("Meiryo UI", 8.5f, FontStyle.Bold);
-            btnSyncSettings.Click += (s, e) => OpenSyncSettingsDialog();
-
-            Button btnOpenFolder = new Button
-            {
-                Text = "バックアップ先",
-                Location = new Point(854, 5),
-                Width = 112,
-                Height = 26
-            };
-            StyleButton(btnOpenFolder);
-            btnOpenFolder.Click += (s, e) => OpenBackupFolder();
-
-            topBar.Controls.AddRange(new Control[] { lblSyncStatus, btnPullNow, btnSyncSettings, btnOpenFolder });
-
-            tabControl = new TabControl { Dock = DockStyle.Fill };
-            tabControl.SelectedIndexChanged += (s, e) =>
-            {
-                if (tabControl.SelectedIndex == 0)
-                {
-                    RefreshClassList(SelectedClassName);
-                    RefreshTable();
-                }
-                else if (tabControl.SelectedIndex == 1)
-                {
-                    RefreshStudentList();
-                }
-                else if (tabControl.SelectedIndex == 2)
-                {
-                    RefreshEnrollTab();
-                }
-            };
-
-            TabPage tabClass = new TabPage("授業別 出席表") { BackColor = BgDark, ForeColor = TextLight };
-            TabPage tabStudent = new TabPage("学生別 履修・出席率一覧") { BackColor = BgDark, ForeColor = TextLight };
-            TabPage tabEnroll = new TabPage("履修一括登録") { BackColor = BgDark, ForeColor = TextLight };
-
-            SetupClassTab(tabClass);
-            SetupStudentTab(tabStudent);
-            SetupEnrollTab(tabEnroll);
-
-            tabControl.TabPages.Add(tabClass);
-            tabControl.TabPages.Add(tabStudent);
-            tabControl.TabPages.Add(tabEnroll);
-            this.Controls.Add(tabControl);
-            this.Controls.Add(topBar);
-        }
-
-        private void SetupClassTab(TabPage tab)
-        {
-            Label lblClasses = new Label { Text = "授業一覧", Location = new Point(12, 12), AutoSize = true, ForeColor = TextLight };
-            lstClasses = new ListBox
-            {
-                Location = new Point(12, 36),
-                Size = new Size(200, 488),
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            lstClasses.SelectedIndexChanged += (s, e) => RefreshTable();
-
-            btnMoveClassUpTab1 = new Button { Text = "▲ 上へ", Location = new Point(12, 532), Size = new Size(96, 30) };
-            StyleButton(btnMoveClassUpTab1);
-            btnMoveClassUpTab1.Click += (s, e) => MoveClassOrder(SelectedClassName, -1, lstClasses);
-
-            btnMoveClassDownTab1 = new Button { Text = "▼ 下へ", Location = new Point(116, 532), Size = new Size(96, 30) };
-            StyleButton(btnMoveClassDownTab1);
-            btnMoveClassDownTab1.Click += (s, e) => MoveClassOrder(SelectedClassName, 1, lstClasses);
-
-            lblCurrentClass = new Label
-            {
-                Text = "授業を選択してください",
-                Location = new Point(228, 14),
-                Size = new Size(340, 24),
-                Font = new Font(this.Font, FontStyle.Bold),
-                ForeColor = TextLight
-            };
-
-            btnToggleLock = new Button
-            {
-                Text = "🔒 ロック中",
-                Location = new Point(574, 11),
-                Size = new Size(132, 28)
-            };
-            btnToggleLock.Font = new Font(this.Font, FontStyle.Bold);
-            btnToggleLock.Click += (s, e) => ToggleAttendanceLock();
-
-            Label lblCredits = new Label { Text = "単位数:", Location = new Point(712, 16), AutoSize = true, ForeColor = TextLight };
-            nudEditCredits = new NumericUpDown
-            {
-                Location = new Point(768, 12),
-                Width = 65,
-                Minimum = 0,
-                Maximum = 80,
-                Value = 2,
-                Enabled = false,
-                BackColor = BgSurface,
-                ForeColor = TextLight
-            };
-            btnUpdateCredits = new Button { Text = "単位更新", Location = new Point(840, 11), Size = new Size(98, 28), Enabled = false };
-            StyleButton(btnUpdateCredits);
-            btnUpdateCredits.Click += (s, e) => UpdateSelectedClassCredits();
-
-            dtpDate = new DateTimePicker
-            {
-                Location = new Point(228, 46),
-                Width = 135,
-                Format = DateTimePickerFormat.Short
-            };
-            btnAddDate = new Button { Text = "日付列を追加", Location = new Point(370, 45), Size = new Size(115, 28) };
-            StyleButton(btnAddDate);
-            btnAddDate.Click += (s, e) => AddDate();
-
-            Label lblStudentOrder = new Label { Text = "学生の並び順:", Location = new Point(646, 50), AutoSize = true, ForeColor = TextLight };
-            btnMoveClassStudentUp = new Button { Text = "▲ 上へ", Location = new Point(744, 45), Size = new Size(92, 28) };
-            StyleButton(btnMoveClassStudentUp);
-            btnMoveClassStudentUp.Click += (s, e) => MoveClassStudentOrder(-1);
-
-            btnMoveClassStudentDown = new Button { Text = "▼ 下へ", Location = new Point(846, 45), Size = new Size(92, 28) };
-            StyleButton(btnMoveClassStudentDown);
-            btnMoveClassStudentDown.Click += (s, e) => MoveClassStudentOrder(1);
-
-            dgvTable = new DataGridView
-            {
-                Location = new Point(228, 82),
-                Size = new Size(710, 442),
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                ReadOnly = true,
-                RowHeadersVisible = false,
-                SelectionMode = DataGridViewSelectionMode.CellSelect
-            };
-            StyleDataGridView(dgvTable);
-            dgvTable.CellClick += DgvTable_CellClick;
-            dgvTable.CellFormatting += DgvTable_CellFormatting;
-
-            btnDeleteDate = new Button { Text = "選択列の日付を削除", Location = new Point(228, 532), Size = new Size(165, 30) };
-            StyleButton(btnDeleteDate);
-            btnDeleteDate.Click += (s, e) => DeleteSelectedDate();
-
-            lblHint = new Label
-            {
-                Text = "※クリック切替：○→△→× ／ 遅刻(△)2回で出席1回分",
-                Location = new Point(405, 538),
-                AutoSize = true,
-                ForeColor = TextMuted
-            };
-
-            tab.Controls.AddRange(new Control[]
-            {
-                lblClasses, lstClasses, btnMoveClassUpTab1, btnMoveClassDownTab1,
-                lblCurrentClass, btnToggleLock, lblCredits, nudEditCredits, btnUpdateCredits,
-                dtpDate, btnAddDate, lblStudentOrder, btnMoveClassStudentUp, btnMoveClassStudentDown,
-                dgvTable, btnDeleteDate, lblHint
+        function getOrderedClassNames() {
+            if (!Array.isArray(state.classOrder)) state.classOrder = [];
+            state.classOrder = state.classOrder.filter(c => Object.prototype.hasOwnProperty.call(state.classData, c));
+            Object.keys(state.classData).forEach(key => {
+                if (!state.classOrder.includes(key)) state.classOrder.push(key);
             });
-            UpdateAttendanceLockState();
+            return [...state.classOrder];
         }
 
-        private void SetupStudentTab(TabPage tab)
-        {
-            Label lblStudents = new Label { Text = "登録学生一覧", Location = new Point(12, 12), AutoSize = true, ForeColor = TextLight };
-            lstAllStudents = new ListBox
-            {
-                Location = new Point(12, 36),
-                Size = new Size(200, 488),
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            lstAllStudents.SelectedIndexChanged += (s, e) => RefreshStudentDetail();
-
-            btnMoveStudentUpTab2 = new Button { Text = "▲ 上へ", Location = new Point(12, 532), Size = new Size(96, 30) };
-            StyleButton(btnMoveStudentUpTab2);
-            btnMoveStudentUpTab2.Click += (s, e) => MoveMasterStudentOrder(lstAllStudents.SelectedItem as string, -1, lstAllStudents);
-
-            btnMoveStudentDownTab2 = new Button { Text = "▼ 下へ", Location = new Point(116, 532), Size = new Size(96, 30) };
-            StyleButton(btnMoveStudentDownTab2);
-            btnMoveStudentDownTab2.Click += (s, e) => MoveMasterStudentOrder(lstAllStudents.SelectedItem as string, 1, lstAllStudents);
-
-            lblSelectedStudent = new Label
-            {
-                Text = "学生を選択してください",
-                Location = new Point(228, 14),
-                Size = new Size(410, 24),
-                Font = new Font(this.Font, FontStyle.Bold),
-                ForeColor = TextLight
-            };
-
-            Label lblEarned = new Label { Text = "修得済み単位:", Location = new Point(645, 16), AutoSize = true, ForeColor = TextLight };
-            nudEarnedCredits = new NumericUpDown
-            {
-                Location = new Point(745, 12),
-                Width = 72,
-                Minimum = 0,
-                Maximum = 300,
-                Value = 0,
-                Enabled = false,
-                BackColor = BgSurface,
-                ForeColor = TextLight
-            };
-            btnUpdateEarnedCredits = new Button { Text = "単位更新", Location = new Point(824, 11), Size = new Size(114, 28), Enabled = false };
-            StyleButton(btnUpdateEarnedCredits);
-            btnUpdateEarnedCredits.Click += (s, e) => UpdateSelectedStudentEarnedCredits();
-
-            lblStudentCreditsSummary = new Label
-            {
-                Location = new Point(228, 44),
-                Size = new Size(710, 22),
-                Font = new Font(this.Font, FontStyle.Bold),
-                ForeColor = StatusGreen
-            };
-
-            lblStudentOverall = new Label
-            {
-                Location = new Point(228, 68),
-                Size = new Size(710, 22),
-                ForeColor = AccentTextBlue
-            };
-
-            dgvStudentSummary = new DataGridView
-            {
-                Location = new Point(228, 96),
-                Size = new Size(710, 466),
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                ReadOnly = true,
-                RowHeadersVisible = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect
-            };
-            StyleDataGridView(dgvStudentSummary);
-            dgvStudentSummary.CellFormatting += DgvStudentSummary_CellFormatting;
-
-            tab.Controls.AddRange(new Control[]
-            {
-                lblStudents, lstAllStudents, btnMoveStudentUpTab2, btnMoveStudentDownTab2,
-                lblSelectedStudent, lblEarned, nudEarnedCredits, btnUpdateEarnedCredits,
-                lblStudentCreditsSummary, lblStudentOverall, dgvStudentSummary
+        function getAllStudentNames() {
+            if (!Array.isArray(state.studentMaster)) state.studentMaster = [];
+            Object.values(state.classData).forEach(info => {
+                info.students.forEach(s => {
+                    if (!state.studentMaster.includes(s)) state.studentMaster.push(s);
+                });
             });
-        }
-
-        private void SetupEnrollTab(TabPage tab)
-        {
-            Label lblLeft = new Label { Text = "対象学生（新規追加 or 選択）", Location = new Point(12, 12), AutoSize = true, ForeColor = TextLight };
-            txtEnrollStudent = new TextBox
-            {
-                Location = new Point(12, 36),
-                Width = 124,
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            txtEnrollStudent.TextChanged += (s, e) => UpdateEnrollCheckboxes();
-            txtEnrollStudent.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    AddStudent();
-                }
-            };
-
-            btnAddStudent = new Button { Text = "学生追加", Location = new Point(140, 35), Size = new Size(72, 26) };
-            StyleButton(btnAddStudent);
-            btnAddStudent.Click += (s, e) => AddStudent();
-
-            lstEnrollStudents = new ListBox
-            {
-                Location = new Point(12, 68),
-                Size = new Size(200, 420),
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            lstEnrollStudents.SelectedIndexChanged += (s, e) =>
-            {
-                if (lstEnrollStudents.SelectedItem != null)
-                {
-                    txtEnrollStudent.Text = lstEnrollStudents.SelectedItem.ToString();
-                }
-            };
-
-            btnMoveStudentUpEnroll = new Button { Text = "▲ 上へ", Location = new Point(12, 494), Size = new Size(96, 30) };
-            StyleButton(btnMoveStudentUpEnroll);
-            btnMoveStudentUpEnroll.Click += (s, e) => MoveMasterStudentOrder(lstEnrollStudents.SelectedItem as string, -1, lstEnrollStudents);
-
-            btnMoveStudentDownEnroll = new Button { Text = "▼ 下へ", Location = new Point(116, 494), Size = new Size(96, 30) };
-            StyleButton(btnMoveStudentDownEnroll);
-            btnMoveStudentDownEnroll.Click += (s, e) => MoveMasterStudentOrder(lstEnrollStudents.SelectedItem as string, 1, lstEnrollStudents);
-
-            btnDeleteEnrollStudent = new Button { Text = "選択した学生を削除", Location = new Point(12, 532), Size = new Size(200, 30) };
-            StyleButton(btnDeleteEnrollStudent);
-            btnDeleteEnrollStudent.Click += (s, e) => DeleteEnrollStudent();
-
-            lblEnrollTarget = new Label
-            {
-                Text = "学生名を入力または左から選択してください",
-                Location = new Point(228, 14),
-                Size = new Size(710, 24),
-                Font = new Font(this.Font, FontStyle.Bold),
-                ForeColor = TextLight
-            };
-
-            btnSelectAllClasses = new Button { Text = "すべて選択", Location = new Point(228, 44), Size = new Size(95, 28) };
-            StyleButton(btnSelectAllClasses);
-            btnSelectAllClasses.Click += (s, e) =>
-            {
-                for (int i = 0; i < clbEnrollClasses.Items.Count; i++) clbEnrollClasses.SetItemChecked(i, true);
-            };
-
-            btnClearAllClasses = new Button { Text = "すべて解除", Location = new Point(330, 44), Size = new Size(95, 28) };
-            StyleButton(btnClearAllClasses);
-            btnClearAllClasses.Click += (s, e) =>
-            {
-                for (int i = 0; i < clbEnrollClasses.Items.Count; i++) clbEnrollClasses.SetItemChecked(i, false);
-            };
-
-            txtClassName = new TextBox
-            {
-                Location = new Point(520, 46),
-                Width = 180,
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-            txtClassName.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    AddClass();
-                }
-            };
-
-            Label lblAddCredits = new Label { Text = "単位:", Location = new Point(708, 49), AutoSize = true, ForeColor = TextLight };
-            nudAddCredits = new NumericUpDown
-            {
-                Location = new Point(750, 46),
-                Width = 60,
-                Minimum = 0,
-                Maximum = 80,
-                Value = 2,
-                BackColor = BgSurface,
-                ForeColor = TextLight
-            };
-
-            btnAddClass = new Button { Text = "授業追加", Location = new Point(818, 44), Size = new Size(120, 28) };
-            StyleButton(btnAddClass);
-            btnAddClass.Click += (s, e) => AddClass();
-
-            clbEnrollClasses = new CheckedListBox
-            {
-                Location = new Point(228, 82),
-                Size = new Size(710, 442),
-                CheckOnClick = true,
-                BackColor = BgSurface,
-                ForeColor = TextLight,
-                BorderStyle = BorderStyle.FixedSingle
-            };
-
-            btnSaveEnroll = new Button { Text = "履修をまとめて保存", Location = new Point(228, 532), Size = new Size(160, 32) };
-            StyleButton(btnSaveEnroll, AccentBlue);
-            btnSaveEnroll.Font = new Font(this.Font, FontStyle.Bold);
-            btnSaveEnroll.Click += (s, e) => SaveBulkEnrollment();
-
-            lblEnrollStatus = new Label
-            {
-                Location = new Point(396, 539),
-                Size = new Size(210, 22),
-                ForeColor = StatusGreen
-            };
-
-            btnMoveClassUpEnroll = new Button { Text = "▲ 上へ", Location = new Point(612, 532), Size = new Size(78, 32) };
-            StyleButton(btnMoveClassUpEnroll);
-            btnMoveClassUpEnroll.Click += (s, e) => MoveClassOrder(clbEnrollClasses.SelectedItem as string, -1, clbEnrollClasses);
-
-            btnMoveClassDownEnroll = new Button { Text = "▼ 下へ", Location = new Point(696, 532), Size = new Size(78, 32) };
-            StyleButton(btnMoveClassDownEnroll);
-            btnMoveClassDownEnroll.Click += (s, e) => MoveClassOrder(clbEnrollClasses.SelectedItem as string, 1, clbEnrollClasses);
-
-            btnDeleteEnrollClass = new Button { Text = "選択した授業を削除", Location = new Point(780, 532), Size = new Size(158, 32) };
-            StyleButton(btnDeleteEnrollClass);
-            btnDeleteEnrollClass.Click += (s, e) => DeleteEnrollClass();
-
-            tab.Controls.AddRange(new Control[]
-            {
-                lblLeft, txtEnrollStudent, btnAddStudent, lstEnrollStudents,
-                btnMoveStudentUpEnroll, btnMoveStudentDownEnroll, btnDeleteEnrollStudent,
-                lblEnrollTarget, btnSelectAllClasses, btnClearAllClasses,
-                txtClassName, lblAddCredits, nudAddCredits, btnAddClass,
-                clbEnrollClasses, btnSaveEnroll, lblEnrollStatus,
-                btnMoveClassUpEnroll, btnMoveClassDownEnroll, btnDeleteEnrollClass
-            });
+            return [...state.studentMaster];
         }
 
         // =================================================================
-        // Google スプレッドシート連携（Apps Script API通信）
+        // 並び替え処理
         // =================================================================
-
-        private void UpdateSyncStatus(string message, Color color)
-        {
-            if (lblSyncStatus == null) return;
-            if (lblSyncStatus.InvokeRequired)
-            {
-                lblSyncStatus.Invoke(new Action(() =>
-                {
-                    lblSyncStatus.Text = message;
-                    lblSyncStatus.ForeColor = color;
-                }));
-            }
-            else
-            {
-                lblSyncStatus.Text = message;
-                lblSyncStatus.ForeColor = color;
-            }
-        }
-
-        private void LoadGasConfig()
-        {
-            try
-            {
-                if (File.Exists(gasConfigFilePath))
-                {
-                    string[] lines = File.ReadAllLines(gasConfigFilePath, Encoding.UTF8);
-                    if (lines.Length >= 1 && !string.IsNullOrWhiteSpace(lines[0]))
-                    {
-                        gasWebAppUrl = lines[0].Trim();
-                    }
-                    if (lines.Length >= 2)
-                    {
-                        gasSecretToken = lines[1].Trim();
-                    }
-                }
-            }
-            catch
-            {
-                // 読込失敗時はデフォルト値を使用
-            }
-        }
-
-        private void SaveGasConfig(string url, string token)
-        {
-            gasWebAppUrl = (url ?? "").Trim();
-            gasSecretToken = (token ?? "").Trim();
-            try
-            {
-                if (string.IsNullOrEmpty(gasWebAppUrl))
-                {
-                    if (File.Exists(gasConfigFilePath)) File.Delete(gasConfigFilePath);
-                }
-                else
-                {
-                    File.WriteAllLines(gasConfigFilePath, new[] { gasWebAppUrl, gasSecretToken }, new UTF8Encoding(false));
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"設定の保存に失敗しました。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void OpenSyncSettingsDialog()
-        {
-            using (var dlg = new Form())
-            {
-                dlg.Text = "Google スプレッドシート連携設定";
-                dlg.ClientSize = new Size(520, 240);
-                dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dlg.MaximizeBox = false;
-                dlg.MinimizeBox = false;
-                dlg.BackColor = BgDark;
-                dlg.ForeColor = TextLight;
-                dlg.Font = new Font("Meiryo UI", 9.5f);
-
-                Label lblUrl = new Label { Text = "Apps Script ウェブアプリ URL:", Location = new Point(16, 16), AutoSize = true };
-                TextBox txtUrl = new TextBox
-                {
-                    Location = new Point(16, 40),
-                    Width = 486,
-                    Text = gasWebAppUrl,
-                    BackColor = BgSurface,
-                    ForeColor = TextLight,
-                    BorderStyle = BorderStyle.FixedSingle
-                };
-
-                Label lblToken = new Label { Text = "合言葉（任意・Code.gs の SCRIPT_TOKEN と一致させる）:", Location = new Point(16, 78), AutoSize = true };
-                TextBox txtToken = new TextBox
-                {
-                    Location = new Point(16, 102),
-                    Width = 486,
-                    Text = gasSecretToken,
-                    UseSystemPasswordChar = true,
-                    BackColor = BgSurface,
-                    ForeColor = TextLight,
-                    BorderStyle = BorderStyle.FixedSingle
-                };
-
-                Label lblNote = new Label
-                {
-                    Text = "※設定後、起動時の自動読込と編集時の自動保存が有効になります。",
-                    Location = new Point(16, 140),
-                    AutoSize = true,
-                    ForeColor = TextMuted,
-                    Font = new Font("Meiryo UI", 8.5f)
-                };
-
-                Button btnClear = new Button { Text = "連携解除", Location = new Point(16, 184), Size = new Size(92, 32) };
-                StyleButton(btnClear);
-                btnClear.Click += (s, e) =>
-                {
-                    SaveGasConfig("", "");
-                    UpdateSyncStatus("⚪ スプレッドシート未設定（ローカル保存モード）", TextMuted);
-                    dlg.Close();
-                };
-
-                Button btnPush = new Button { Text = "保存して今のデータを送信", Location = new Point(182, 184), Size = new Size(165, 32) };
-                StyleButton(btnPush);
-                btnPush.Click += async (s, e) =>
-                {
-                    SaveGasConfig(txtUrl.Text, txtToken.Text);
-                    dlg.Close();
-                    await PushToSpreadsheetAsync(silent: false);
-                };
-
-                Button btnPull = new Button { Text = "保存してシートから読込", Location = new Point(353, 184), Size = new Size(150, 32) };
-                StyleButton(btnPull, AccentBlue);
-                btnPull.Font = new Font(this.Font, FontStyle.Bold);
-                btnPull.Click += async (s, e) =>
-                {
-                    SaveGasConfig(txtUrl.Text, txtToken.Text);
-                    dlg.Close();
-                    await PullFromSpreadsheetAsync(silent: false);
-                };
-
-                dlg.Controls.AddRange(new Control[] { lblUrl, txtUrl, lblToken, txtToken, lblNote, btnClear, btnPush, btnPull });
-                dlg.ShowDialog(this);
-            }
-        }
-
-        private async Task PullFromSpreadsheetAsync(bool silent)
-        {
-            if (string.IsNullOrWhiteSpace(gasWebAppUrl))
-            {
-                if (!silent)
-                {
-                    OpenSyncSettingsDialog();
-                }
+        function moveClassOrder(className, delta, fromTab3 = false) {
+            if (!className) {
+                showToast('並び替える授業を選択してください。');
                 return;
             }
-
-            UpdateSyncStatus("🟡 スプレッドシートから最新データを読み込み中...", Color.FromArgb(255, 215, 120));
-            try
-            {
-                string sep = gasWebAppUrl.Contains("?") ? "&" : "?";
-                string url = $"{gasWebAppUrl}{sep}token={Uri.EscapeDataString(gasSecretToken)}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-
-                string responseText = await GetStringWithRedirectAsync(url);
-                if (responseText.TrimStart().StartsWith("<"))
-                {
-                    throw new Exception("Googleのログイン画面が返されました。Apps Scriptのデプロイ設定で「アクセスできるユーザー」を「全員」にしてください。");
-                }
-
-                string status = ExtractJsonStringField(responseText, "status");
-                if (status != "ok")
-                {
-                    string msg = ExtractJsonStringField(responseText, "message");
-                    throw new Exception(string.IsNullOrEmpty(msg) ? "読込に失敗しました" : msg);
-                }
-
-                string rawData = ExtractJsonStringField(responseText, "data");
-                string updatedAt = ExtractJsonStringField(responseText, "updatedAt");
-
-                if (!string.IsNullOrWhiteSpace(rawData))
-                {
-                    string prevClass = SelectedClassName;
-                    classData.Clear();
-                    classOrder.Clear();
-                    studentMaster.Clear();
-                    studentEarnedCredits.Clear();
-
-                    ParseDataLines(rawData.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None));
-                    SaveLocalBackupOnly();
-
-                    RefreshClassList(prevClass);
-                    RefreshStudentList();
-                    RefreshEnrollTab();
-                }
-
-                string stamp = string.IsNullOrEmpty(updatedAt) ? DateTime.Now.ToString("HH:mm:ss") : updatedAt;
-                UpdateSyncStatus($"🟢 スプレッドシート同期済み（最終更新: {stamp}）", StatusGreen);
-
-                if (!silent)
-                {
-                    MessageBox.Show("スプレッドシートから最新データを読み込みました。", "同期完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-            }
-            catch (Exception ex)
-            {
-                UpdateSyncStatus($"🔴 スプレッドシート読込エラー: {ex.Message}", Color.FromArgb(255, 125, 130));
-                if (!silent)
-                {
-                    MessageBox.Show($"スプレッドシートからの読み込みに失敗しました。\n{ex.Message}", "同期エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
-        }
-
-        private async Task PushToSpreadsheetAsync(bool silent)
-        {
-            if (string.IsNullOrWhiteSpace(gasWebAppUrl)) return;
-
-            UpdateSyncStatus("🟡 スプレッドシートへ自動保存中...", Color.FromArgb(255, 215, 120));
-            try
-            {
-                string dataText = string.Join("\r\n", BuildDataLines());
-                string jsonPayload = $"{{\"token\":\"{EscapeJsonString(gasSecretToken)}\",\"data\":\"{EscapeJsonString(dataText)}\"}}";
-
-                string responseText = await PostJsonWithGasRedirectAsync(gasWebAppUrl, jsonPayload);
-                if (responseText.TrimStart().StartsWith("<"))
-                {
-                    throw new Exception("Googleのログイン画面が返されました。Apps Scriptのデプロイ設定で「アクセスできるユーザー」を「全員」にしてください。");
-                }
-
-                string status = ExtractJsonStringField(responseText, "status");
-                if (status != "ok")
-                {
-                    string msg = ExtractJsonStringField(responseText, "message");
-                    throw new Exception(string.IsNullOrEmpty(msg) ? $"保存に失敗しました（応答: {responseText}）" : msg);
-                }
-
-                string updatedAt = ExtractJsonStringField(responseText, "updatedAt");
-                string stamp = string.IsNullOrEmpty(updatedAt) ? DateTime.Now.ToString("HH:mm:ss") : updatedAt;
-                UpdateSyncStatus($"🟢 スプレッドシート同期済み（最終更新: {stamp}）", StatusGreen);
-
-                if (!silent)
-                {
-                    MessageBox.Show("スプレッドシートへデータを送信しました。", "送信完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-            }
-            catch (Exception ex)
-            {
-                UpdateSyncStatus($"🔴 スプレッドシート保存エラー: {ex.Message}", Color.FromArgb(255, 125, 130));
-                if (!silent)
-                {
-                    MessageBox.Show($"スプレッドシートへの保存に失敗しました。\n\n【原因】\n{ex.Message}", "同期エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
-        }
-
-        private async Task<string> GetStringWithRedirectAsync(string url)
-        {
-            if (url.Contains("/edit"))
-            {
-                throw new Exception("編集画面のURL（/edit）が入力されています。「デプロイ」画面で発行された末尾が「/exec」のウェブアプリURLを設定してください。");
-            }
-
-            string currentUrl = url;
-            for (int i = 0; i < 5; i++)
-            {
-                using (HttpResponseMessage response = await httpClient.GetAsync(currentUrl))
-                {
-                    int code = (int)response.StatusCode;
-                    if (code >= 300 && code < 400 && response.Headers.Location != null)
-                    {
-                        Uri nextUri = response.Headers.Location.IsAbsoluteUri
-                            ? response.Headers.Location
-                            : new Uri(new Uri(currentUrl), response.Headers.Location);
-                        currentUrl = nextUri.ToString();
-                        continue;
-                    }
-                    response.EnsureSuccessStatusCode();
-                    return await response.Content.ReadAsStringAsync();
-                }
-            }
-            throw new Exception("リダイレクト回数が上限を超えました。");
-        }
-
-        private async Task<string> PostJsonWithGasRedirectAsync(string url, string jsonPayload)
-        {
-            if (url.Contains("/edit"))
-            {
-                throw new Exception("編集画面のURL（/edit）が入力されています。「デプロイ」画面で発行された末尾が「/exec」のウェブアプリURLを設定してください。");
-            }
-
-            using (var content = new StringContent(jsonPayload, Encoding.UTF8, "text/plain"))
-            using (HttpResponseMessage response = await httpClient.PostAsync(url, content))
-            {
-                int code = (int)response.StatusCode;
-                if (code >= 300 && code < 400 && response.Headers.Location != null)
-                {
-                    Uri nextUri = response.Headers.Location.IsAbsoluteUri
-                        ? response.Headers.Location
-                        : new Uri(new Uri(url), response.Headers.Location);
-                    // Google Apps Script は POST 処理後に 302 リダイレクトを返すため、リダイレクト先は GET で取得する
-                    return await GetStringWithRedirectAsync(nextUri.ToString());
-                }
-                if (response.StatusCode == HttpStatusCode.MethodNotAllowed)
-                {
-                    throw new Exception("Apps Script側でデータ受信（doPost）が有効になっていません。\n① URLの末尾が「/exec」になっているか\n② Code.gs 保存後に「デプロイ」→「デプロイを管理」→鉛筆アイコン→バージョンを「新バージョン」にして再デプロイしたか\nを確認してください。");
-                }
-                response.EnsureSuccessStatusCode();
-                return await response.Content.ReadAsStringAsync();
-            }
-        }
-
-        private static string EscapeJsonString(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            return s
-                .Replace("\\", "\\\\")
-                .Replace("\"", "\\\"")
-                .Replace("\r", "\\r")
-                .Replace("\n", "\\n")
-                .Replace("\t", "\\t");
-        }
-
-        private static string ExtractJsonStringField(string json, string fieldName)
-        {
-            if (string.IsNullOrEmpty(json)) return "";
-            var match = Regex.Match(json, $"\"{Regex.Escape(fieldName)}\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-            if (!match.Success) return "";
-            return Regex.Unescape(match.Groups[1].Value);
-        }
-
-        private void OpenBackupFolder()
-        {
-            try
-            {
-                string folder = Path.GetDirectoryName(backupFilePath);
-                if (!string.IsNullOrEmpty(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                    Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"フォルダを開けませんでした。\n{ex.Message}", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        // =================================================================
-        // 授業・学生・日付・単位の操作ロジック
-        // =================================================================
-
-        private void AddClass()
-        {
-            string name = txtClassName.Text.Trim();
-            if (string.IsNullOrEmpty(name)) return;
-
-            int credits = (int)nudAddCredits.Value;
-            if (!classData.ContainsKey(name))
-            {
-                classData[name] = new ClassInfo { Credits = credits };
-                if (!classOrder.Contains(name)) classOrder.Add(name);
-                SaveData();
-                RefreshClassList(SelectedClassName);
-                RefreshEnrollTab();
-                lblEnrollStatus.Text = $"授業「{name}（{credits}単位）」を追加しました。";
-            }
-            else
-            {
-                MessageBox.Show($"授業「{name}」はすでに登録されています。");
-            }
-            txtClassName.Clear();
-            txtClassName.Focus();
-        }
-
-        private void UpdateSelectedClassCredits()
-        {
-            if (isAttendanceLocked) return;
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className)) return;
-
-            classData[className].Credits = (int)nudEditCredits.Value;
-            SaveData();
-            RefreshTable();
-            RefreshStudentDetail();
-        }
-
-        private void AddDate()
-        {
-            if (isAttendanceLocked) return;
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className))
-            {
-                MessageBox.Show("先に授業を選択してください。");
-                return;
-            }
-
-            string dateStr = dtpDate.Value.ToString("yyyy/MM/dd");
-            var info = classData[className];
-            if (!info.Dates.Contains(dateStr))
-            {
-                info.Dates.Add(dateStr);
-                info.Dates.Sort();
-                SaveData();
-                RefreshTable();
-            }
-            else
-            {
-                MessageBox.Show($"日付「{dateStr}」はすでに存在します。");
-            }
-        }
-
-        private void DeleteSelectedDate()
-        {
-            if (isAttendanceLocked) return;
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className) || dgvTable.CurrentCell == null) return;
-
-            int colIndex = dgvTable.CurrentCell.ColumnIndex;
-            if (colIndex < 2)
-            {
-                MessageBox.Show("削除したい日付の列を選択してください。");
-                return;
-            }
-
-            string dateStr = dgvTable.Columns[colIndex].Name;
-            var result = MessageBox.Show(
-                $"授業「{className}」の日付「{dateStr}」とその出席記録を削除しますか？",
-                "日付列の削除確認",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
-
-            if (result != DialogResult.Yes) return;
-
-            var info = classData[className];
-            info.Dates.Remove(dateStr);
-            var keysToRemove = info.Records.Keys.Where(k => k.EndsWith("\t" + dateStr)).ToList();
-            foreach (var k in keysToRemove)
-            {
-                info.Records.Remove(k);
-            }
-
-            SaveData();
-            RefreshTable();
-        }
-
-        private void ToggleAttendanceLock()
-        {
-            isAttendanceLocked = !isAttendanceLocked;
-            UpdateAttendanceLockState();
-        }
-
-        private void UpdateAttendanceLockState()
-        {
-            if (btnToggleLock == null) return;
-
-            bool hasClass = SelectedClassName != null && classData.ContainsKey(SelectedClassName);
-            bool canEdit = hasClass && !isAttendanceLocked;
-
-            if (isAttendanceLocked)
-            {
-                StyleButton(btnToggleLock, Color.FromArgb(107, 76, 36));
-                btnToggleLock.ForeColor = Color.FromArgb(255, 226, 176);
-                btnToggleLock.Text = "🔒 ロック中";
-                lblHint.Text = "🔒 現在ロック中です。出欠を変更するには「🔒 ロック中」を押して解除してください。";
-                lblHint.ForeColor = Color.FromArgb(255, 215, 120);
-            }
-            else
-            {
-                StyleButton(btnToggleLock, Color.FromArgb(42, 82, 56));
-                btnToggleLock.ForeColor = Color.FromArgb(180, 245, 198);
-                btnToggleLock.Text = "🔓 ロック解除中";
-                lblHint.Text = "※クリック切替：○→△→× ／ 遅刻(△)2回で出席1回分";
-                lblHint.ForeColor = TextMuted;
-            }
-
-            nudEditCredits.Enabled = canEdit;
-            btnUpdateCredits.Enabled = canEdit;
-            dtpDate.Enabled = canEdit;
-            btnAddDate.Enabled = canEdit;
-            btnDeleteDate.Enabled = canEdit;
-            btnMoveClassStudentUp.Enabled = canEdit;
-            btnMoveClassStudentDown.Enabled = canEdit;
-        }
-
-        private void RefreshClassList(string selectTarget = null)
-        {
-            if (lstClasses == null) return;
-
-            foreach (var key in classData.Keys)
-            {
-                if (!classOrder.Contains(key)) classOrder.Add(key);
-            }
-            classOrder.RemoveAll(c => !classData.ContainsKey(c));
-
-            lstClasses.Items.Clear();
-            foreach (string name in classOrder)
-            {
-                lstClasses.Items.Add(name);
-            }
-
-            if (!string.IsNullOrEmpty(selectTarget) && lstClasses.Items.Contains(selectTarget))
-            {
-                lstClasses.SelectedItem = selectTarget;
-            }
-            else if (lstClasses.Items.Count > 0)
-            {
-                lstClasses.SelectedIndex = 0;
-            }
-            else
-            {
-                RefreshTable();
-            }
-        }
-
-        private void RefreshTable()
-        {
-            dgvTable.Columns.Clear();
-            dgvTable.Rows.Clear();
-
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className))
-            {
-                lblCurrentClass.Text = "授業を選択してください";
-                UpdateAttendanceLockState();
-                return;
-            }
-
-            var info = classData[className];
-            lblCurrentClass.Text = $"授業：{className}（{info.Credits}単位 / 学生 {info.Students.Count}名 / {info.Dates.Count}回）";
-            nudEditCredits.Value = Math.Max(nudEditCredits.Minimum, Math.Min(nudEditCredits.Maximum, info.Credits));
-            UpdateAttendanceLockState();
-
-            var colStudent = new DataGridViewTextBoxColumn
-            {
-                Name = "Student",
-                HeaderText = "学生名",
-                Width = 130,
-                Frozen = true,
-                SortMode = DataGridViewColumnSortMode.NotSortable
-            };
-            colStudent.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
-            dgvTable.Columns.Add(colStudent);
-
-            var colRate = new DataGridViewTextBoxColumn
-            {
-                Name = "Rate",
-                HeaderText = "出席率",
-                Width = 105,
-                SortMode = DataGridViewColumnSortMode.NotSortable
-            };
-            dgvTable.Columns.Add(colRate);
-
-            foreach (string dateStr in info.Dates)
-            {
-                var colDate = new DataGridViewTextBoxColumn
-                {
-                    Name = dateStr,
-                    HeaderText = dateStr,
-                    Width = 92,
-                    SortMode = DataGridViewColumnSortMode.NotSortable
-                };
-                dgvTable.Columns.Add(colDate);
-            }
-
-            int totalEffectivePresentAll = 0;
-
-            foreach (string student in info.Students)
-            {
-                int presentCount = 0;
-                int lateCount = 0;
-                object[] rowValues = new object[2 + info.Dates.Count];
-                rowValues[0] = student;
-
-                for (int i = 0; i < info.Dates.Count; i++)
-                {
-                    string dateStr = info.Dates[i];
-                    info.Records.TryGetValue(MakeKey(student, dateStr), out string status);
-                    status = status ?? "";
-                    rowValues[2 + i] = status;
-
-                    if (status == "○") presentCount++;
-                    else if (status == "△") lateCount++;
-                }
-
-                int effectivePresent = presentCount + (lateCount / 2);
-                totalEffectivePresentAll += effectivePresent;
-
-                if (info.Dates.Count > 0)
-                {
-                    int pct = (effectivePresent * 100) / info.Dates.Count;
-                    rowValues[1] = $"{pct}% ({effectivePresent}/{info.Dates.Count})";
-                }
-                else
-                {
-                    rowValues[1] = "-";
-                }
-
-                dgvTable.Rows.Add(rowValues);
-            }
-
-            if (info.Students.Count > 0)
-            {
-                object[] summaryRow = new object[2 + info.Dates.Count];
-                summaryRow[0] = "【日別出席率】";
-
-                int totalSlots = info.Students.Count * info.Dates.Count;
-                summaryRow[1] = totalSlots > 0
-                    ? $"全体 {(totalEffectivePresentAll * 100) / totalSlots}%"
-                    : "-";
-
-                for (int i = 0; i < info.Dates.Count; i++)
-                {
-                    string dateStr = info.Dates[i];
-                    int dayPresent = 0;
-                    foreach (string st in info.Students)
-                    {
-                        if (info.Records.TryGetValue(MakeKey(st, dateStr), out string status) && status == "○")
-                        {
-                            dayPresent++;
-                        }
-                    }
-                    int dayPct = (dayPresent * 100) / info.Students.Count;
-                    summaryRow[2 + i] = $"{dayPct}%";
-                }
-
-                int summaryIdx = dgvTable.Rows.Add(summaryRow);
-                dgvTable.Rows[summaryIdx].DefaultCellStyle.BackColor = BgHeader;
-                dgvTable.Rows[summaryIdx].DefaultCellStyle.Font = new Font(this.Font, FontStyle.Bold);
-            }
-        }
-
-        private void DgvTable_CellClick(object sender, DataGridViewCellEventArgs e)
-        {
-            if (isAttendanceLocked) return;
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className)) return;
-            if (e.RowIndex < 0 || e.ColumnIndex < 2) return;
-
-            var info = classData[className];
-            if (e.RowIndex >= info.Students.Count) return;
-
-            string student = info.Students[e.RowIndex];
-            string dateStr = dgvTable.Columns[e.ColumnIndex].Name;
-            string key = MakeKey(student, dateStr);
-
-            info.Records.TryGetValue(key, out string current);
-            string next = string.IsNullOrEmpty(current) ? "○"
-                        : current == "○" ? "△"
-                        : current == "△" ? "×"
-                        : null;
-
-            if (next == null)
-            {
-                info.Records.Remove(key);
-            }
-            else
-            {
-                info.Records[key] = next;
-            }
-
-            int savedRow = e.RowIndex;
-            int savedCol = e.ColumnIndex;
-
-            SaveData();
-            RefreshTable();
-
-            if (savedRow < dgvTable.Rows.Count && savedCol < dgvTable.Columns.Count)
-            {
-                dgvTable.CurrentCell = dgvTable.Rows[savedRow].Cells[savedCol];
-            }
-        }
-
-        private void DgvTable_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.Value == null) return;
-
-            string text = e.Value.ToString();
-            if (e.ColumnIndex >= 2)
-            {
-                if (text == "○")
-                {
-                    e.CellStyle.BackColor = Color.FromArgb(42, 82, 56);
-                    e.CellStyle.ForeColor = Color.FromArgb(145, 235, 170);
-                    e.CellStyle.Font = new Font(this.Font, FontStyle.Bold);
-                }
-                else if (text == "△")
-                {
-                    e.CellStyle.BackColor = Color.FromArgb(92, 74, 38);
-                    e.CellStyle.ForeColor = Color.FromArgb(255, 215, 120);
-                    e.CellStyle.Font = new Font(this.Font, FontStyle.Bold);
-                }
-                else if (text == "×")
-                {
-                    e.CellStyle.BackColor = Color.FromArgb(96, 44, 48);
-                    e.CellStyle.ForeColor = Color.FromArgb(255, 150, 150);
-                    e.CellStyle.Font = new Font(this.Font, FontStyle.Bold);
-                }
-            }
-            else if (e.ColumnIndex == 1 && text.Contains("%") && !text.StartsWith("全体"))
-            {
-                int pctIdx = text.IndexOf('%');
-                if (pctIdx > 0 && int.TryParse(text.Substring(0, pctIdx), out int pct) && pct < 70)
-                {
-                    e.CellStyle.ForeColor = Color.FromArgb(255, 125, 130);
-                    e.CellStyle.Font = new Font(this.Font, FontStyle.Bold);
-                }
-            }
-        }
-
-        // =================================================================
-        // タブ2：学生別 履修・出席率一覧
-        // =================================================================
-
-        private void RefreshStudentList(string selectTarget = null)
-        {
-            if (lstAllStudents == null) return;
-
-            foreach (var info in classData.Values)
-            {
-                foreach (string st in info.Students)
-                {
-                    if (!studentMaster.Contains(st)) studentMaster.Add(st);
-                }
-            }
-
-            string prev = selectTarget ?? (lstAllStudents.SelectedItem as string);
-            lstAllStudents.Items.Clear();
-            foreach (string st in studentMaster)
-            {
-                lstAllStudents.Items.Add(st);
-            }
-
-            if (!string.IsNullOrEmpty(prev) && lstAllStudents.Items.Contains(prev))
-            {
-                lstAllStudents.SelectedItem = prev;
-            }
-            else if (lstAllStudents.Items.Count > 0)
-            {
-                lstAllStudents.SelectedIndex = 0;
-            }
-            else
-            {
-                RefreshStudentDetail();
-            }
-        }
-
-        private void RefreshStudentDetail()
-        {
-            dgvStudentSummary.Columns.Clear();
-            dgvStudentSummary.Rows.Clear();
-
-            string student = lstAllStudents.SelectedItem as string;
-            if (string.IsNullOrEmpty(student))
-            {
-                lblSelectedStudent.Text = "学生を選択してください";
-                lblStudentCreditsSummary.Text = "";
-                lblStudentOverall.Text = "";
-                nudEarnedCredits.Value = 0;
-                nudEarnedCredits.Enabled = false;
-                btnUpdateEarnedCredits.Enabled = false;
-                return;
-            }
-
-            studentEarnedCredits.TryGetValue(student, out int earnedCredits);
-            lblSelectedStudent.Text = $"学生：{student}";
-            nudEarnedCredits.Value = Math.Max(nudEarnedCredits.Minimum, Math.Min(nudEarnedCredits.Maximum, earnedCredits));
-            nudEarnedCredits.Enabled = true;
-            btnUpdateEarnedCredits.Enabled = true;
-
-            var colClass = new DataGridViewTextBoxColumn { Name = "ClassName", HeaderText = "履修授業", Width = 200 };
-            colClass.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
-            dgvStudentSummary.Columns.Add(colClass);
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Credits", HeaderText = "単位数", Width = 80 });
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rate", HeaderText = "出席率", Width = 90 });
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = "実施回数", Width = 85 });
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Present", HeaderText = "出席(○)", Width = 85 });
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Late", HeaderText = "遅刻(△)", Width = 85 });
-            dgvStudentSummary.Columns.Add(new DataGridViewTextBoxColumn { Name = "Absent", HeaderText = "欠席(×)", Width = 85 });
-
-            int enrolledCount = 0;
-            int enrolledCredits = 0;
-            int totalDatesAll = 0;
-            int totalEffectiveAll = 0;
-
-            foreach (string className in classOrder)
-            {
-                if (!classData.TryGetValue(className, out var info)) continue;
-                if (!info.Students.Contains(student)) continue;
-
-                enrolledCount++;
-                enrolledCredits += info.Credits;
-
-                int p = 0, l = 0, a = 0;
-                foreach (string d in info.Dates)
-                {
-                    info.Records.TryGetValue(MakeKey(student, d), out string st);
-                    if (st == "○") p++;
-                    else if (st == "△") l++;
-                    else if (st == "×") a++;
-                }
-
-                int datesCount = info.Dates.Count;
-                int effective = p + (l / 2);
-                totalDatesAll += datesCount;
-                totalEffectiveAll += effective;
-
-                string rateText = datesCount > 0 ? $"{(effective * 100) / datesCount}%" : "-";
-                dgvStudentSummary.Rows.Add(
-                    className,
-                    $"{info.Credits}単位",
-                    rateText,
-                    datesCount,
-                    p,
-                    l,
-                    a
+            getOrderedClassNames();
+            const index = state.classOrder.indexOf(className);
+            if (index < 0) return;
+            const newIndex = index + delta;
+            if (newIndex < 0 || newIndex >= state.classOrder.length) return;
+
+            let checkedBackup = null;
+            if (fromTab3) {
+                checkedBackup = new Set(
+                    Array.from(document.querySelectorAll('.enroll-class-cb'))
+                        .filter(cb => cb.checked)
+                        .map(cb => cb.dataset.className)
                 );
             }
 
-            int totalCombined = enrolledCredits + earnedCredits;
-            string overallRate = totalDatesAll > 0 ? $"{(totalEffectiveAll * 100) / totalDatesAll}%" : "-";
+            state.classOrder.splice(index, 1);
+            state.classOrder.splice(newIndex, 0, className);
+            saveData();
 
-            lblStudentCreditsSummary.Text = $"単位合計：履修中 {enrolledCredits}単位 ＋ 修得済み {earnedCredits}単位 ＝ 合計 {totalCombined}単位";
-            lblStudentOverall.Text = $"履修科目数：{enrolledCount}科目 ／ 総合出席率：{overallRate}（{totalEffectiveAll} / {totalDatesAll}回）";
+            if (fromTab3) {
+                selectedClassTab3 = className;
+                renderEnrollCheckboxes();
+                if (checkedBackup) {
+                    document.querySelectorAll('.enroll-class-cb').forEach(cb => {
+                        cb.checked = checkedBackup.has(cb.dataset.className);
+                    });
+                }
+            } else {
+                selectedClassName = className;
+                renderClassTab();
+            }
         }
 
-        private void UpdateSelectedStudentEarnedCredits()
-        {
-            string student = lstAllStudents.SelectedItem as string;
-            if (string.IsNullOrEmpty(student)) return;
+        function moveMasterStudentOrder(student, delta, fromTab3 = false) {
+            if (!student) {
+                showToast('並び替える学生を選択してください。');
+                return;
+            }
+            getAllStudentNames();
+            const index = state.studentMaster.indexOf(student);
+            if (index < 0) return;
+            const newIndex = index + delta;
+            if (newIndex < 0 || newIndex >= state.studentMaster.length) return;
 
-            studentEarnedCredits[student] = (int)nudEarnedCredits.Value;
-            SaveData();
-            RefreshStudentDetail();
+            state.studentMaster.splice(index, 1);
+            state.studentMaster.splice(newIndex, 0, student);
+
+            Object.values(state.classData).forEach(info => {
+                info.students.sort((a, b) => {
+                    const posA = state.studentMaster.indexOf(a);
+                    const posB = state.studentMaster.indexOf(b);
+                    return (posA >= 0 ? posA : Number.MAX_SAFE_INTEGER) - (posB >= 0 ? posB : Number.MAX_SAFE_INTEGER);
+                });
+            });
+
+            saveData();
+            if (fromTab3) {
+                selectedStudentTab3 = student;
+                renderEnrollTab();
+            } else {
+                selectedStudentTab2 = student;
+                renderStudentTab();
+            }
         }
 
-        private void DgvStudentSummary_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
-        {
-            if (e.RowIndex < 0 || e.ColumnIndex != 2 || e.Value == null) return;
-            string text = e.Value.ToString();
-            if (text.EndsWith("%") && int.TryParse(text.TrimEnd('%'), out int pct) && pct < 70)
-            {
-                e.CellStyle.ForeColor = Color.FromArgb(255, 125, 130);
-                e.CellStyle.Font = new Font(this.Font, FontStyle.Bold);
+        function moveClassStudentOrder(delta) {
+            if (isAttendanceLocked) {
+                showToast('ロック中です。「🔒 ロック中」を押して解除してください。');
+                return;
+            }
+            if (!selectedClassName || !state.classData[selectedClassName]) return;
+            if (!selectedStudentRowTab1) {
+                showToast('並び替える学生の行をタップして選択してください。');
+                return;
+            }
+            const info = state.classData[selectedClassName];
+            const index = info.students.indexOf(selectedStudentRowTab1);
+            if (index < 0) return;
+            const newIndex = index + delta;
+            if (newIndex < 0 || newIndex >= info.students.length) return;
+
+            info.students.splice(index, 1);
+            info.students.splice(newIndex, 0, selectedStudentRowTab1);
+            saveData();
+            renderAttendanceTable();
+        }
+
+        // =================================================================
+        // 出席登録画面のロック状態UI更新
+        // =================================================================
+        function updateAttendanceLockUI() {
+            const btnLock = document.getElementById('btnToggleAttendanceLock');
+            const hintEl = document.getElementById('lblAttendanceHint');
+            const hasClass = Boolean(selectedClassName && state.classData[selectedClassName]);
+            const canEdit = hasClass && !isAttendanceLocked;
+
+            if (btnLock) {
+                if (isAttendanceLocked) {
+                    btnLock.textContent = '🔒 ロック中（タップで解除）';
+                    btnLock.className = 'bg-[#6b4c24] hover:bg-[#7d5a2b] border border-[#d49b4b] rounded px-3 py-1 text-xs sm:text-sm font-bold text-[#ffe2b0] transition cursor-pointer';
+                } else {
+                    btnLock.textContent = '🔓 ロック解除中（編集可）';
+                    btnLock.className = 'bg-[#2a5238] hover:bg-[#346646] border border-[#68c984] rounded px-3 py-1 text-xs sm:text-sm font-bold text-[#b4f5c6] transition cursor-pointer';
+                }
+            }
+
+            document.getElementById('nudEditCredits').disabled = !canEdit;
+            document.getElementById('btnUpdateCredits').disabled = !canEdit;
+            document.getElementById('dtpDate').disabled = !canEdit;
+            document.getElementById('btnAddDate').disabled = !canEdit;
+            document.getElementById('btnDeleteDate').disabled = !canEdit;
+            document.getElementById('btnMoveClassStudentUp').disabled = !canEdit;
+            document.getElementById('btnMoveClassStudentDown').disabled = !canEdit;
+
+            if (hintEl) {
+                if (isAttendanceLocked) {
+                    hintEl.textContent = '🔒 現在ロック中です。出欠を変更するには「🔒 ロック中」を押して解除してください。';
+                    hintEl.className = 'text-xs sm:text-sm text-[#ffd778]';
+                } else {
+                    hintEl.textContent = '※クリック切替：○→△→× ／ 遅刻(△)2回で出席1回分';
+                    hintEl.className = 'text-xs sm:text-sm text-textMuted';
+                }
             }
         }
 
         // =================================================================
-        // タブ3：履修一括登録・並び替え
+        // 保存・読込（ローカル & OneDrive 自動同期）
         // =================================================================
+        function saveLocalData() {
+            try {
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                // ignore storage quota or sandbox errors
+            }
+        }
 
-        private void RefreshEnrollTab(string selectStudent = null)
-        {
-            if (lstEnrollStudents == null || clbEnrollClasses == null) return;
-
-            foreach (var info in classData.Values)
-            {
-                foreach (string st in info.Students)
-                {
-                    if (!studentMaster.Contains(st)) studentMaster.Add(st);
+        function loadLocalData() {
+            try {
+                const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && parsed.classData) {
+                    state = {
+                        classData: parsed.classData || {},
+                        classOrder: Array.isArray(parsed.classOrder) ? parsed.classOrder : Object.keys(parsed.classData || {}),
+                        studentMaster: Array.isArray(parsed.studentMaster) ? parsed.studentMaster : [],
+                        studentEarnedCredits: parsed.studentEarnedCredits || {}
+                    };
                 }
-            }
-            foreach (var key in classData.Keys)
-            {
-                if (!classOrder.Contains(key)) classOrder.Add(key);
-            }
-            classOrder.RemoveAll(c => !classData.ContainsKey(c));
-
-            string prevStudent = selectStudent ?? (lstEnrollStudents.SelectedItem as string);
-            lstEnrollStudents.Items.Clear();
-            foreach (string st in studentMaster)
-            {
-                lstEnrollStudents.Items.Add(st);
-            }
-            if (!string.IsNullOrEmpty(prevStudent) && lstEnrollStudents.Items.Contains(prevStudent))
-            {
-                lstEnrollStudents.SelectedItem = prevStudent;
-            }
-
-            clbEnrollClasses.Items.Clear();
-            foreach (string c in classOrder)
-            {
-                clbEnrollClasses.Items.Add(c, false);
-            }
-            UpdateEnrollCheckboxes();
-        }
-
-        private void UpdateEnrollCheckboxes()
-        {
-            string student = txtEnrollStudent.Text.Trim();
-            lblEnrollTarget.Text = string.IsNullOrEmpty(student)
-                ? "学生名を入力または左から選択してください"
-                : $"「{student}」の履修授業を選択";
-
-            for (int i = 0; i < clbEnrollClasses.Items.Count; i++)
-            {
-                string className = clbEnrollClasses.Items[i].ToString();
-                bool isEnrolled = !string.IsNullOrEmpty(student)
-                    && classData.TryGetValue(className, out var info)
-                    && info.Students.Contains(student);
-                clbEnrollClasses.SetItemChecked(i, isEnrolled);
+            } catch (e) {
+                // ignore parse errors
             }
         }
 
-        private void AddStudent()
-        {
-            string name = txtEnrollStudent.Text.Trim();
-            if (string.IsNullOrEmpty(name)) return;
-
-            if (!studentMaster.Contains(name))
-            {
-                studentMaster.Add(name);
-                SaveData();
-                RefreshStudentList();
-                RefreshEnrollTab(name);
-                lblEnrollStatus.Text = $"学生「{name}」を追加しました。";
-            }
-            else
-            {
-                RefreshEnrollTab(name);
-                lblEnrollStatus.Text = $"学生「{name}」はすでに登録されています。";
-            }
+        function saveData() {
+            saveLocalData();
         }
 
-        private void SaveBulkEnrollment()
-        {
-            string student = txtEnrollStudent.Text.Trim();
-            if (string.IsNullOrEmpty(student))
-            {
-                MessageBox.Show("学生名を入力または選択してください。");
-                return;
-            }
-
-            if (!studentMaster.Contains(student))
-            {
-                studentMaster.Add(student);
-            }
-
-            int enrolledCount = 0;
-            for (int i = 0; i < clbEnrollClasses.Items.Count; i++)
-            {
-                string className = clbEnrollClasses.Items[i].ToString();
-                if (!classData.TryGetValue(className, out var info)) continue;
-
-                bool shouldEnroll = clbEnrollClasses.GetItemChecked(i);
-                if (shouldEnroll)
-                {
-                    if (!info.Students.Contains(student))
-                    {
-                        info.Students.Add(student);
-                        info.Students.Sort((a, b) =>
-                        {
-                            int posA = studentMaster.IndexOf(a);
-                            int posB = studentMaster.IndexOf(b);
-                            return (posA >= 0 ? posA : int.MaxValue).CompareTo(posB >= 0 ? posB : int.MaxValue);
-                        });
-                    }
-                    enrolledCount++;
-                }
-                else
-                {
-                    if (info.Students.Contains(student))
-                    {
-                        info.Students.Remove(student);
-                        var keysToRemove = info.Records.Keys.Where(k => k.StartsWith(student + "\t")).ToList();
-                        foreach (var k in keysToRemove) info.Records.Remove(k);
+        function loadSampleData() {
+            state = {
+                studentMaster: ['佐藤 健太', '鈴木 花子', '高橋 翔太', '田中 美咲'],
+                classOrder: ['プログラミング基礎', '映像クリエイション'],
+                studentEarnedCredits: {
+                    '佐藤 健太': 42,
+                    '鈴木 花子': 56,
+                    '高橋 翔太': 38,
+                    '田中 美咲': 60
+                },
+                classData: {
+                    'プログラミング基礎': {
+                        credits: 2,
+                        students: ['佐藤 健太', '鈴木 花子', '高橋 翔太'],
+                        dates: ['2026/11/16', '2026/11/23', '2026/11/30'],
+                        records: {
+                            '佐藤 健太\t2026/11/16': '○',
+                            '佐藤 健太\t2026/11/23': '○',
+                            '佐藤 健太\t2026/11/30': '△',
+                            '鈴木 花子\t2026/11/16': '○',
+                            '鈴木 花子\t2026/11/23': '○',
+                            '鈴木 花子\t2026/11/30': '○',
+                            '高橋 翔太\t2026/11/16': '△',
+                            '高橋 翔太\t2026/11/23': '×',
+                            '高橋 翔太\t2026/11/30': '△'
+                        }
+                    },
+                    '映像クリエイション': {
+                        credits: 4,
+                        students: ['鈴木 花子', '田中 美咲'],
+                        dates: ['2026/11/20', '2026/11/27'],
+                        records: {
+                            '鈴木 花子\t2026/11/20': '○',
+                            '鈴木 花子\t2026/11/27': '○',
+                            '田中 美咲\t2026/11/20': '○',
+                            '田中 美咲\t2026/11/27': '△'
+                        }
                     }
                 }
-            }
-
-            SaveData();
-            RefreshClassList(SelectedClassName);
-            RefreshStudentList();
-            RefreshEnrollTab(student);
-            lblEnrollStatus.Text = $"「{student}」の履修を保存しました（{enrolledCount}科目）";
+            };
+            selectedClassName = null;
+            selectedDateCol = null;
+            selectedStudentRowTab1 = null;
+            saveData();
+            switchTab(activeTab);
+            showToast('サンプルデータを読み込みました');
         }
 
-        private void DeleteEnrollStudent()
-        {
-            string student = lstEnrollStudents.SelectedItem as string;
-            if (string.IsNullOrEmpty(student))
-            {
-                MessageBox.Show("削除する学生を左の一覧から選択してください。");
-                return;
-            }
+        // =================================================================
+        // C#互換TXT 変換（読込・書出）
+        // =================================================================
+        function parseCSharpTxt(text) {
+            const parsed = {
+                classData: {},
+                classOrder: [],
+                studentMaster: [],
+                studentEarnedCredits: {}
+            };
 
-            var result = MessageBox.Show(
-                $"学生「{student}」をすべての授業と出席記録から削除しますか？",
-                "学生の削除確認",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
+            text.split(/\r?\n/).forEach(line => {
+                if (!line.trim()) return;
+                const p = line.split('\t');
+                if (p.length < 2) return;
 
-            if (result != DialogResult.Yes) return;
-
-            studentMaster.Remove(student);
-            studentEarnedCredits.Remove(student);
-            foreach (var info in classData.Values)
-            {
-                info.Students.Remove(student);
-                var keysToRemove = info.Records.Keys.Where(k => k.StartsWith(student + "\t")).ToList();
-                foreach (var k in keysToRemove) info.Records.Remove(k);
-            }
-
-            txtEnrollStudent.Clear();
-            SaveData();
-            RefreshClassList(SelectedClassName);
-            RefreshStudentList();
-            RefreshEnrollTab();
-            lblEnrollStatus.Text = $"学生「{student}」を削除しました。";
-        }
-
-        private void DeleteEnrollClass()
-        {
-            string className = clbEnrollClasses.SelectedItem as string;
-            if (string.IsNullOrEmpty(className) || !classData.ContainsKey(className))
-            {
-                MessageBox.Show("削除する授業を一覧から選択してください。");
-                return;
-            }
-
-            var result = MessageBox.Show(
-                $"授業「{className}」と、その出席記録をすべて削除しますか？",
-                "授業の削除確認",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
-
-            if (result != DialogResult.Yes) return;
-
-            classData.Remove(className);
-            classOrder.Remove(className);
-            SaveData();
-            RefreshClassList();
-            RefreshStudentList();
-            RefreshEnrollTab();
-            lblEnrollStatus.Text = $"授業「{className}」を削除しました。";
-        }
-
-        private void MoveClassOrder(string className, int delta, Control listControl)
-        {
-            if (string.IsNullOrEmpty(className))
-            {
-                MessageBox.Show("並び替える授業を選択してください。");
-                return;
-            }
-
-            int index = classOrder.IndexOf(className);
-            if (index < 0) return;
-            int newIndex = index + delta;
-            if (newIndex < 0 || newIndex >= classOrder.Count) return;
-
-            HashSet<string> checkedItems = null;
-            if (listControl is CheckedListBox clb)
-            {
-                checkedItems = new HashSet<string>();
-                foreach (var item in clb.CheckedItems)
-                {
-                    checkedItems.Add(item.ToString());
+                if (p[0] === 'MASTER_STUDENT') {
+                    if (!parsed.studentMaster.includes(p[1])) parsed.studentMaster.push(p[1]);
+                    return;
                 }
-            }
-
-            classOrder.RemoveAt(index);
-            classOrder.Insert(newIndex, className);
-            SaveData();
-
-            if (listControl is CheckedListBox clbTarget)
-            {
-                clbTarget.Items.Clear();
-                foreach (string c in classOrder)
-                {
-                    bool isChecked = checkedItems != null && checkedItems.Contains(c);
-                    clbTarget.Items.Add(c, isChecked);
+                if (p[0] === 'EARNED_CREDITS' && p.length >= 3) {
+                    const earned = parseInt(p[2], 10);
+                    if (!isNaN(earned)) parsed.studentEarnedCredits[p[1]] = earned;
+                    return;
                 }
-                clbTarget.SelectedItem = className;
-                RefreshClassList(SelectedClassName);
-            }
-            else
-            {
-                RefreshClassList(className);
-                RefreshEnrollTab();
-            }
+
+                const className = p[1];
+                if (!parsed.classData[className]) {
+                    parsed.classData[className] = { credits: 2, students: [], dates: [], records: {} };
+                    if (!parsed.classOrder.includes(className)) parsed.classOrder.push(className);
+                }
+                const info = parsed.classData[className];
+
+                if (p[0] === 'CLASS' && p.length >= 3) {
+                    const cr = parseInt(p[2], 10);
+                    if (!isNaN(cr)) info.credits = cr;
+                } else if (p[0] === 'STUDENT' && p.length >= 3) {
+                    if (!info.students.includes(p[2])) info.students.push(p[2]);
+                    if (!parsed.studentMaster.includes(p[2])) parsed.studentMaster.push(p[2]);
+                } else if (p[0] === 'DATE' && p.length >= 3) {
+                    if (!info.dates.includes(p[2])) info.dates.push(p[2]);
+                } else if (p[0] === 'REC' && p.length >= 5) {
+                    info.records[makeKey(p[2], p[3])] = p[4];
+                }
+            });
+
+            Object.values(parsed.classData).forEach(info => info.dates.sort());
+            return parsed;
         }
 
-        private void MoveMasterStudentOrder(string student, int delta, ListBox targetList)
-        {
-            if (string.IsNullOrEmpty(student))
-            {
-                MessageBox.Show("並び替える学生を選択してください。");
-                return;
+        function buildCSharpTxt() {
+            const lines = [];
+            getAllStudentNames().forEach(st => {
+                lines.push(`MASTER_STUDENT\t${st}`);
+            });
+            Object.entries(state.studentEarnedCredits || {}).forEach(([st, cr]) => {
+                lines.push(`EARNED_CREDITS\t${st}\t${cr}`);
+            });
+            getOrderedClassNames().forEach(className => {
+                const info = state.classData[className];
+                if (!info) return;
+                lines.push(`CLASS\t${className}\t${info.credits}`);
+                info.students.forEach(st => lines.push(`STUDENT\t${className}\t${st}`));
+                info.dates.forEach(d => lines.push(`DATE\t${className}\t${d}`));
+                Object.entries(info.records || {}).forEach(([k, val]) => {
+                    lines.push(`REC\t${className}\t${k}\t${val}`);
+                });
+            });
+            return lines.join('\r\n');
+        }
+
+        // =================================================================
+        // タブ切り替え・画面描画
+        // =================================================================
+        function switchTab(tabId) {
+            activeTab = tabId;
+            document.querySelectorAll('.tab-panel').forEach(p => {
+                p.classList.toggle('hidden', p.id !== tabId);
+            });
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                const isActive = btn.dataset.tab === tabId;
+                if (isActive) {
+                    btn.classList.add('bg-bgSurface', 'text-white', 'border-borderDark');
+                    btn.classList.remove('bg-bgDark', 'text-textMuted', 'border-transparent', 'hover:text-textLight');
+                } else {
+                    btn.classList.remove('bg-bgSurface', 'text-white', 'border-borderDark');
+                    btn.classList.add('bg-bgDark', 'text-textMuted', 'border-transparent', 'hover:text-textLight');
+                }
+            });
+
+            if (tabId === 'tab-class') renderClassTab();
+            else if (tabId === 'tab-student') renderStudentTab();
+            else if (tabId === 'tab-enroll') renderEnrollTab();
+        }
+
+        function renderClassTab() {
+            const listEl = document.getElementById('lstClasses');
+            const classNames = getOrderedClassNames();
+
+            if (!selectedClassName || !state.classData[selectedClassName]) {
+                selectedClassName = classNames.length > 0 ? classNames[0] : null;
+                selectedDateCol = null;
+                selectedStudentRowTab1 = null;
             }
 
-            int index = studentMaster.IndexOf(student);
-            if (index < 0) return;
-            int newIndex = index + delta;
-            if (newIndex < 0 || newIndex >= studentMaster.Count) return;
-
-            studentMaster.RemoveAt(index);
-            studentMaster.Insert(newIndex, student);
-
-            foreach (var info in classData.Values)
-            {
-                info.Students.Sort((a, b) =>
-                {
-                    int posA = studentMaster.IndexOf(a);
-                    int posB = studentMaster.IndexOf(b);
-                    return (posA >= 0 ? posA : int.MaxValue).CompareTo(posB >= 0 ? posB : int.MaxValue);
+            listEl.innerHTML = '';
+            if (classNames.length === 0) {
+                listEl.innerHTML = '<div class="p-3 text-sm text-textMuted">授業がありません</div>';
+            } else {
+                classNames.forEach(name => {
+                    const div = document.createElement('div');
+                    const isSelected = name === selectedClassName;
+                    div.className = `px-3 py-2 text-sm cursor-pointer transition border-b border-borderDark/30 ${
+                        isSelected ? 'bg-selectBlue text-white font-bold' : 'hover:bg-bgHeader text-textLight'
+                    }`;
+                    div.textContent = name;
+                    div.onclick = () => {
+                        selectedClassName = name;
+                        selectedDateCol = null;
+                        selectedStudentRowTab1 = null;
+                        renderClassTab();
+                    };
+                    listEl.appendChild(div);
                 });
             }
 
-            SaveData();
-            RefreshStudentList(targetList == lstAllStudents ? student : lstAllStudents.SelectedItem as string);
-            RefreshEnrollTab(targetList == lstEnrollStudents ? student : lstEnrollStudents.SelectedItem as string);
-            RefreshTable();
+            renderAttendanceTable();
         }
 
-        private void MoveClassStudentOrder(int delta)
-        {
-            if (isAttendanceLocked) return;
-            string className = SelectedClassName;
-            if (className == null || !classData.ContainsKey(className) || dgvTable.CurrentCell == null) return;
+        function renderAttendanceTable() {
+            const lbl = document.getElementById('lblCurrentClass');
+            const nud = document.getElementById('nudEditCredits');
+            const table = document.getElementById('dgvTable');
+            const guide = document.getElementById('emptyClassGuide');
 
-            var info = classData[className];
-            int rowIndex = dgvTable.CurrentCell.RowIndex;
-            if (rowIndex < 0 || rowIndex >= info.Students.Count) return;
+            table.innerHTML = '';
 
-            int newIndex = rowIndex + delta;
-            if (newIndex < 0 || newIndex >= info.Students.Count) return;
-
-            int colIndex = dgvTable.CurrentCell.ColumnIndex;
-            string student = info.Students[rowIndex];
-            info.Students.RemoveAt(rowIndex);
-            info.Students.Insert(newIndex, student);
-
-            SaveData();
-            RefreshTable();
-
-            if (newIndex < dgvTable.Rows.Count && colIndex < dgvTable.Columns.Count)
-            {
-                dgvTable.CurrentCell = dgvTable.Rows[newIndex].Cells[colIndex];
-            }
-        }
-
-        // =================================================================
-        // データ永続化（ローカルバックアップ ＋ スプレッドシート自動同期）
-        // =================================================================
-
-        private List<string> BuildDataLines()
-        {
-            var lines = new List<string>();
-
-            foreach (string st in studentMaster)
-            {
-                lines.Add("MASTER_STUDENT\t" + st);
+            if (!selectedClassName || !state.classData[selectedClassName]) {
+                lbl.textContent = '授業を選択してください';
+                guide.classList.remove('hidden');
+                updateAttendanceLockUI();
+                return;
             }
 
-            foreach (var kv in studentEarnedCredits)
-            {
-                lines.Add($"EARNED_CREDITS\t{kv.Key}\t{kv.Value}");
-            }
+            guide.classList.add('hidden');
+            const info = state.classData[selectedClassName];
+            lbl.textContent = `授業：${selectedClassName}（${info.credits}単位 / 学生 ${info.students.length}名 / ${info.dates.length}回）`;
+            nud.value = Math.max(0, Math.min(80, info.credits));
+            updateAttendanceLockUI();
 
-            foreach (var key in classData.Keys)
-            {
-                if (!classOrder.Contains(key)) classOrder.Add(key);
-            }
+            const thead = document.createElement('thead');
+            const trHead = document.createElement('tr');
+            trHead.className = 'bg-bgHeader text-textLight border-b border-borderDark';
 
-            foreach (string className in classOrder)
-            {
-                if (!classData.TryGetValue(className, out var info)) continue;
+            const thName = document.createElement('th');
+            thName.className = 'px-3 py-2 text-left border-r border-borderDark min-w-[125px] sticky left-0 bg-bgHeader z-10';
+            thName.textContent = '学生名';
+            trHead.appendChild(thName);
 
-                lines.Add($"CLASS\t{className}\t{info.Credits}");
-                foreach (string st in info.Students)
-                {
-                    lines.Add($"STUDENT\t{className}\t{st}");
-                }
-                foreach (string d in info.Dates)
-                {
-                    lines.Add($"DATE\t{className}\t{d}");
-                }
-                foreach (var rec in info.Records)
-                {
-                    lines.Add($"REC\t{className}\t{rec.Key}\t{rec.Value}");
-                }
-            }
+            const thRate = document.createElement('th');
+            thRate.className = 'px-3 py-2 border-r border-borderDark min-w-[100px]';
+            thRate.textContent = '出席率';
+            trHead.appendChild(thRate);
 
-            return lines;
-        }
+            info.dates.forEach(dateStr => {
+                const th = document.createElement('th');
+                const isColSelected = selectedDateCol === dateStr;
+                th.className = `px-2 py-2 border-r border-borderDark min-w-[92px] cursor-pointer select-none transition ${
+                    isColSelected ? 'bg-accentBlue text-white' : 'hover:bg-[#4c5363]'
+                }`;
+                th.textContent = dateStr;
+                th.onclick = () => {
+                    selectedDateCol = (selectedDateCol === dateStr) ? null : dateStr;
+                    renderAttendanceTable();
+                };
+                trHead.appendChild(th);
+            });
 
-        private void ParseDataLines(IEnumerable<string> lines)
-        {
-            foreach (string line in lines)
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                string[] p = line.Split('\t');
-                if (p.Length < 2) continue;
+            thead.appendChild(trHead);
+            table.appendChild(thead);
 
-                if (p[0] == "MASTER_STUDENT")
-                {
-                    if (!studentMaster.Contains(p[1])) studentMaster.Add(p[1]);
-                    continue;
-                }
-                if (p[0] == "EARNED_CREDITS" && p.Length >= 3)
-                {
-                    if (int.TryParse(p[2], out int earned))
-                    {
-                        studentEarnedCredits[p[1]] = earned;
+            const tbody = document.createElement('tbody');
+            let totalEffectivePresentAll = 0;
+
+            info.students.forEach(student => {
+                const isRowSelected = selectedStudentRowTab1 === student;
+                const tr = document.createElement('tr');
+                tr.className = `border-b border-borderDark/60 transition ${
+                    isRowSelected ? 'bg-[#3e4c63]' : 'hover:bg-[#3c424f]'
+                }`;
+
+                const tdName = document.createElement('td');
+                tdName.className = `px-3 py-2 text-left border-r border-borderDark font-medium sticky left-0 cursor-pointer select-none ${
+                    isRowSelected ? 'bg-[#465a78] text-white font-bold' : 'bg-bgSurface'
+                }`;
+                tdName.textContent = student;
+                tdName.onclick = () => {
+                    selectedStudentRowTab1 = student;
+                    renderAttendanceTable();
+                };
+                tr.appendChild(tdName);
+
+                let presentCount = 0;
+                let lateCount = 0;
+                const dateCells = info.dates.map(dateStr => {
+                    const status = info.records[makeKey(student, dateStr)] || '';
+                    if (status === '○') presentCount++;
+                    else if (status === '△') lateCount++;
+                    return { dateStr, status };
+                });
+
+                const effectivePresent = presentCount + Math.floor(lateCount / 2);
+                totalEffectivePresentAll += effectivePresent;
+
+                const tdRate = document.createElement('td');
+                tdRate.className = 'px-2 py-2 border-r border-borderDark';
+                if (info.dates.length > 0) {
+                    const pct = Math.floor((effectivePresent * 100) / info.dates.length);
+                    tdRate.textContent = `${pct}% (${effectivePresent}/${info.dates.length})`;
+                    if (pct < 70) {
+                        tdRate.classList.add('text-[#ff7d82]', 'font-bold');
                     }
-                    continue;
+                } else {
+                    tdRate.textContent = '-';
                 }
+                tr.appendChild(tdRate);
 
-                string className = p[1];
-                if (!classData.TryGetValue(className, out var info))
-                {
-                    info = new ClassInfo();
-                    classData[className] = info;
-                    if (!classOrder.Contains(className)) classOrder.Add(className);
-                }
+                dateCells.forEach(({ dateStr, status }) => {
+                    const td = document.createElement('td');
+                    let statusStyle = 'text-textLight';
+                    if (status === '○') statusStyle = 'bg-[#2a5238] text-[#91ebaa] font-bold';
+                    else if (status === '△') statusStyle = 'bg-[#5c4a26] text-[#ffd778] font-bold';
+                    else if (status === '×') statusStyle = 'bg-[#602c30] text-[#ff9696] font-bold';
 
-                if (p[0] == "CLASS" && p.Length >= 3)
-                {
-                    if (int.TryParse(p[2], out int credits)) info.Credits = credits;
-                }
-                else if (p[0] == "STUDENT" && p.Length >= 3)
-                {
-                    if (!info.Students.Contains(p[2])) info.Students.Add(p[2]);
-                    if (!studentMaster.Contains(p[2])) studentMaster.Add(p[2]);
-                }
-                else if (p[0] == "DATE" && p.Length >= 3)
-                {
-                    if (!info.Dates.Contains(p[2])) info.Dates.Add(p[2]);
-                }
-                else if (p[0] == "REC" && p.Length >= 5)
-                {
-                    info.Records[MakeKey(p[2], p[3])] = p[4];
-                }
+                    const colHighlight = selectedDateCol === dateStr ? 'ring-1 ring-inset ring-accentTextBlue' : '';
+                    const cursorStyle = isAttendanceLocked ? 'cursor-not-allowed' : 'cursor-pointer hover:brightness-110';
+                    td.className = `px-2 py-2 border-r border-borderDark transition ${cursorStyle} ${statusStyle} ${colHighlight}`;
+                    td.textContent = status;
+                    td.onclick = () => {
+                        if (isAttendanceLocked) {
+                            showToast('ロック中です。「🔒 ロック中」を押して解除すると出欠を変更できます。');
+                            return;
+                        }
+                        selectedDateCol = dateStr;
+                        selectedStudentRowTab1 = student;
+                        const key = makeKey(student, dateStr);
+                        const cur = info.records[key];
+                        const next = !cur ? '○' : cur === '○' ? '△' : cur === '△' ? '×' : null;
+                        if (next === null) delete info.records[key];
+                        else info.records[key] = next;
+                        saveData();
+                        renderAttendanceTable();
+                    };
+                    tr.appendChild(td);
+                });
+
+                tbody.appendChild(tr);
+            });
+
+            if (info.students.length > 0) {
+                const trSum = document.createElement('tr');
+                trSum.className = 'bg-bgHeader font-bold text-textLight border-t-2 border-borderDark';
+
+                const tdLabel = document.createElement('td');
+                tdLabel.className = 'px-3 py-2 text-left border-r border-borderDark sticky left-0 bg-bgHeader';
+                tdLabel.textContent = '【日別出席率】';
+                trSum.appendChild(tdLabel);
+
+                const totalSlots = info.students.length * info.dates.length;
+                const tdOverall = document.createElement('td');
+                tdOverall.className = 'px-2 py-2 border-r border-borderDark';
+                tdOverall.textContent = totalSlots > 0 ? `全体 ${Math.floor((totalEffectivePresentAll * 100) / totalSlots)}%` : '-';
+                trSum.appendChild(tdOverall);
+
+                info.dates.forEach(dateStr => {
+                    let dayPresent = 0;
+                    info.students.forEach(st => {
+                        if (info.records[makeKey(st, dateStr)] === '○') dayPresent++;
+                    });
+                    const td = document.createElement('td');
+                    td.className = 'px-2 py-2 border-r border-borderDark';
+                    td.textContent = `${Math.floor((dayPresent * 100) / info.students.length)}%`;
+                    trSum.appendChild(td);
+                });
+
+                tbody.appendChild(trSum);
             }
 
-            foreach (var info in classData.Values)
-            {
-                info.Dates.Sort();
-            }
+            table.appendChild(tbody);
         }
 
-        private void SaveLocalBackupOnly()
-        {
-            try
-            {
-                File.WriteAllLines(backupFilePath, BuildDataLines(), new UTF8Encoding(false));
+        function renderStudentTab() {
+            const listEl = document.getElementById('lstAllStudents');
+            const students = getAllStudentNames();
+
+            if (!selectedStudentTab2 || !students.includes(selectedStudentTab2)) {
+                selectedStudentTab2 = students.length > 0 ? students[0] : null;
             }
-            catch
-            {
-                // ローカルバックアップ失敗時は無視
+
+            listEl.innerHTML = '';
+            if (students.length === 0) {
+                listEl.innerHTML = '<div class="p-3 text-sm text-textMuted">学生が登録されていません</div>';
+            } else {
+                students.forEach(st => {
+                    const div = document.createElement('div');
+                    const isSelected = st === selectedStudentTab2;
+                    div.className = `px-3 py-2 text-sm cursor-pointer transition border-b border-borderDark/30 ${
+                        isSelected ? 'bg-selectBlue text-white font-bold' : 'hover:bg-bgHeader text-textLight'
+                    }`;
+                    div.textContent = st;
+                    div.onclick = () => {
+                        selectedStudentTab2 = st;
+                        renderStudentTab();
+                    };
+                    listEl.appendChild(div);
+                });
             }
+
+            renderStudentDetail();
         }
 
-        private void SaveData()
-        {
-            SaveLocalBackupOnly();
-            if (!string.IsNullOrWhiteSpace(gasWebAppUrl))
-            {
-                _ = PushToSpreadsheetAsync(silent: true);
+        function renderStudentDetail() {
+            const lblName = document.getElementById('lblSelectedStudent');
+            const nudEarned = document.getElementById('nudEarnedCredits');
+            const btnEarned = document.getElementById('btnUpdateEarnedCredits');
+            const lblCredits = document.getElementById('lblStudentCreditsSummary');
+            const lblOverall = document.getElementById('lblStudentOverall');
+            const table = document.getElementById('dgvStudentSummary');
+
+            table.innerHTML = '';
+
+            if (!selectedStudentTab2) {
+                lblName.textContent = '学生を選択してください';
+                lblCredits.textContent = '';
+                lblOverall.textContent = '';
+                nudEarned.value = 0;
+                nudEarned.disabled = true;
+                btnEarned.disabled = true;
+                return;
             }
+
+            const student = selectedStudentTab2;
+            const earnedCredits = state.studentEarnedCredits[student] ?? 0;
+
+            lblName.textContent = `学生：${student}`;
+            nudEarned.value = earnedCredits;
+            nudEarned.disabled = false;
+            btnEarned.disabled = false;
+
+            const thead = document.createElement('thead');
+            thead.innerHTML = `
+                <tr class="bg-bgHeader text-textLight border-b border-borderDark">
+                    <th class="px-3 py-2 text-left border-r border-borderDark min-w-[160px]">履修授業</th>
+                    <th class="px-3 py-2 border-r border-borderDark">単位数</th>
+                    <th class="px-3 py-2 border-r border-borderDark">出席率</th>
+                    <th class="px-3 py-2 border-r border-borderDark">実施回数</th>
+                    <th class="px-3 py-2 border-r border-borderDark">出席(○)</th>
+                    <th class="px-3 py-2 border-r border-borderDark">遅刻(△)</th>
+                    <th class="px-3 py-2">欠席(×)</th>
+                </tr>
+            `;
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            let enrolledCount = 0;
+            let enrolledCredits = 0;
+            let totalDatesAll = 0;
+            let totalEffectiveAll = 0;
+
+            getOrderedClassNames().forEach(className => {
+                const info = state.classData[className];
+                if (!info || !info.students.includes(student)) return;
+                enrolledCount++;
+                enrolledCredits += info.credits;
+
+                let p = 0, l = 0, a = 0;
+                info.dates.forEach(d => {
+                    const st = info.records[makeKey(student, d)];
+                    if (st === '○') p++;
+                    else if (st === '△') l++;
+                    else if (st === '×') a++;
+                });
+
+                const datesCount = info.dates.length;
+                const effective = p + Math.floor(l / 2);
+                totalDatesAll += datesCount;
+                totalEffectiveAll += effective;
+
+                const pct = datesCount > 0 ? Math.floor((effective * 100) / datesCount) : null;
+                const rateText = pct !== null ? `${pct}%` : '-';
+                const rateClass = (pct !== null && pct < 70) ? 'text-[#ff7d82] font-bold' : '';
+
+                const tr = document.createElement('tr');
+                tr.className = 'border-b border-borderDark/60 hover:bg-[#3c424f]';
+                tr.innerHTML = `
+                    <td class="px-3 py-2 text-left border-r border-borderDark">${escapeHtml(className)}</td>
+                    <td class="px-3 py-2 border-r border-borderDark">${info.credits}単位</td>
+                    <td class="px-3 py-2 border-r border-borderDark ${rateClass}">${rateText}</td>
+                    <td class="px-3 py-2 border-r border-borderDark">${datesCount}</td>
+                    <td class="px-3 py-2 border-r border-borderDark">${p}</td>
+                    <td class="px-3 py-2 border-r border-borderDark">${l}</td>
+                    <td class="px-3 py-2">${a}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            if (enrolledCount === 0) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = '<td colspan="7" class="px-3 py-6 text-textMuted">履修している授業がありません</td>';
+                tbody.appendChild(tr);
+            }
+
+            table.appendChild(tbody);
+
+            const totalCombined = enrolledCredits + earnedCredits;
+            const overallRate = totalDatesAll > 0 ? `${Math.floor((totalEffectiveAll * 100) / totalDatesAll)}%` : '-';
+
+            lblCredits.textContent = `単位合計：履修中 ${enrolledCredits}単位 ＋ 修得済み ${earnedCredits}単位 ＝ 合計 ${totalCombined}単位`;
+            lblOverall.textContent = `履修科目数：${enrolledCount}科目 ／ 総合出席率：${overallRate}（${totalEffectiveAll} / ${totalDatesAll}回）`;
         }
 
-        private void LoadLocalBackup()
-        {
-            if (!File.Exists(backupFilePath)) return;
+        function renderEnrollTab() {
+            const listEl = document.getElementById('lstEnrollStudents');
+            const students = getAllStudentNames();
 
-            try
-            {
-                ParseDataLines(File.ReadAllLines(backupFilePath, Encoding.UTF8));
+            listEl.innerHTML = '';
+            if (students.length === 0) {
+                listEl.innerHTML = '<div class="p-3 text-sm text-textMuted">登録学生がいません</div>';
+            } else {
+                students.forEach(st => {
+                    const div = document.createElement('div');
+                    const isSelected = st === selectedStudentTab3;
+                    div.className = `px-3 py-2 text-sm cursor-pointer transition border-b border-borderDark/30 ${
+                        isSelected ? 'bg-selectBlue text-white font-bold' : 'hover:bg-bgHeader text-textLight'
+                    }`;
+                    div.textContent = st;
+                    div.onclick = () => {
+                        selectedStudentTab3 = st;
+                        document.getElementById('txtEnrollStudent').value = st;
+                        renderEnrollTab();
+                    };
+                    listEl.appendChild(div);
+                });
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"ローカルデータの読み込みに失敗しました。\n{ex.Message}", "読込エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+
+            renderEnrollCheckboxes();
         }
-    }
-}
+
+        function renderEnrollCheckboxes() {
+            const student = document.getElementById('txtEnrollStudent').value.trim();
+            const lblTarget = document.getElementById('lblEnrollTarget');
+            const listEl = document.getElementById('clbEnrollClasses');
+
+            lblTarget.textContent = student
+                ? `「${student}」の履修授業を選択`
+                : '学生名を入力または左から選択してください';
+
+            const classNames = getOrderedClassNames();
+            listEl.innerHTML = '';
+
+            if (classNames.length === 0) {
+                listEl.innerHTML = '<div class="p-3 text-sm text-textMuted">授業がありません。右上の入力欄から授業を追加してください。</div>';
+                return;
+            }
+
+            const updateRowHighlight = () => {
+                listEl.querySelectorAll('.enroll-class-row').forEach(r => {
+                    const isActive = r.dataset.className === selectedClassTab3;
+                    r.classList.toggle('bg-[#435875]', isActive);
+                    r.classList.toggle('hover:bg-bgHeader', !isActive);
+                });
+            };
+
+            classNames.forEach(className => {
+                const info = state.classData[className];
+                const isEnrolled = Boolean(student && info.students.includes(student));
+                const isSelectedRow = selectedClassTab3 === className;
+
+                const row = document.createElement('div');
+                row.dataset.className = className;
+                row.className = `enroll-class-row flex items-center justify-between px-3 py-2 rounded cursor-pointer transition ${
+                    isSelectedRow ? 'bg-[#435875]' : 'hover:bg-bgHeader'
+                }`;
+
+                const left = document.createElement('label');
+                left.className = 'flex items-center gap-3 flex-1 cursor-pointer select-none';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'enroll-class-cb w-4 h-4 accent-accentBlue cursor-pointer';
+                cb.dataset.className = className;
+                cb.checked = isEnrolled;
+
+                const spanName = document.createElement('span');
+                spanName.className = 'text-sm text-textLight';
+                spanName.textContent = className;
+
+                left.appendChild(cb);
+                left.appendChild(spanName);
+
+                const spanCredits = document.createElement('span');
+                spanCredits.className = 'text-xs text-textMuted ml-2 shrink-0';
+                spanCredits.textContent = `${info.credits}単位`;
+
+                row.appendChild(left);
+                row.appendChild(spanCredits);
+
+                row.onclick = () => {
+                    selectedClassTab3 = className;
+                    updateRowHighlight();
+                };
+
+                listEl.appendChild(row);
+            });
+        }
+
+        // =================================================================
+        // イベントバインド
+        // =================================================================
+        function bindEvents() {
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.onclick = () => switchTab(btn.dataset.tab);
+            });
+
+            document.getElementById('btnLoadSample').onclick = loadSampleData;
+
+            // タブ1：出欠ロック切り替えボタン
+            document.getElementById('btnToggleAttendanceLock').onclick = () => {
+                isAttendanceLocked = !isAttendanceLocked;
+                renderAttendanceTable();
+                showToast(isAttendanceLocked ? '出席表をロックしました' : 'ロックを解除しました（出欠を編集できます）');
+            };
+
+            // タブ1：並び替え
+            document.getElementById('btnMoveClassUpTab1').onclick = () => moveClassOrder(selectedClassName, -1, false);
+            document.getElementById('btnMoveClassDownTab1').onclick = () => moveClassOrder(selectedClassName, 1, false);
+            document.getElementById('btnMoveClassStudentUp').onclick = () => moveClassStudentOrder(-1);
+            document.getElementById('btnMoveClassStudentDown').onclick = () => moveClassStudentOrder(1);
+
+            // タブ2：学生並び替え
+            document.getElementById('btnMoveStudentUpTab2').onclick = () => moveMasterStudentOrder(selectedStudentTab2, -1, false);
+            document.getElementById('btnMoveStudentDownTab2').onclick = () => moveMasterStudentOrder(selectedStudentTab2, 1, false);
+
+            // タブ3：並び替え
+            document.getElementById('btnMoveStudentUpEnroll').onclick = () => moveMasterStudentOrder(selectedStudentTab3, -1, true);
+            document.getElementById('btnMoveStudentDownEnroll').onclick = () => moveMasterStudentOrder(selectedStudentTab3, 1, true);
+            document.getElementById('btnMoveClassUpEnroll').onclick = () => moveClassOrder(selectedClassTab3, -1, true);
+            document.getElementById('btnMoveClassDownEnroll').onclick = () => moveClassOrder(selectedClassTab3, 1, true);
+
+            // タブ1：授業単位数更新
+            document.getElementById('btnUpdateCredits').onclick = () => {
+                if (isAttendanceLocked) {
+                    showToast('ロック中です。「🔒 ロック中」を押して解除してください。');
+                    return;
+                }
+                if (!selectedClassName || !state.classData[selectedClassName]) return;
+                const val = parseInt(document.getElementById('nudEditCredits').value, 10);
+                if (isNaN(val) || val < 0 || val > 80) {
+                    showToast('単位数は 0〜80 の範囲で入力してください。');
+                    return;
+                }
+                state.classData[selectedClassName].credits = val;
+                saveData();
+                renderAttendanceTable();
+                showToast(`「${selectedClassName}」を ${val}単位 に更新しました`);
+            };
+
+            // タブ1：日付列を追加
+            document.getElementById('btnAddDate').onclick = () => {
+                if (isAttendanceLocked) {
+                    showToast('ロック中です。「🔒 ロック中」を押して解除してください。');
+                    return;
+                }
+                if (!selectedClassName || !state.classData[selectedClassName]) {
+                    showToast('先に授業を選択してください。');
+                    return;
+                }
+                const raw = document.getElementById('dtpDate').value;
+                if (!raw) return;
+                const dateStr = raw.replace(/-/g, '/');
+                const info = state.classData[selectedClassName];
+                if (!info.dates.includes(dateStr)) {
+                    info.dates.push(dateStr);
+                    info.dates.sort();
+                    saveData();
+                    renderAttendanceTable();
+                } else {
+                    showToast(`日付「${dateStr}」はすでに存在します。`);
+                }
+            };
+
+            // タブ1：選択列の日付を削除
+            document.getElementById('btnDeleteDate').onclick = () => {
+                if (isAttendanceLocked) {
+                    showToast('ロック中です。「🔒 ロック中」を押して解除してください。');
+                    return;
+                }
+                if (!selectedClassName || !selectedDateCol) {
+                    showToast('削除したい日付の列（ヘッダーまたはマス）を選択してください。');
+                    return;
+                }
+                const info = state.classData[selectedClassName];
+                const targetDate = selectedDateCol;
+                showConfirm(
+                    '日付列の削除確認',
+                    `授業「${selectedClassName}」の日付「${targetDate}」とその出席記録を削除しますか？`,
+                    () => {
+                        info.dates = info.dates.filter(d => d !== targetDate);
+                        Object.keys(info.records).forEach(k => {
+                            if (k.endsWith(`\t${targetDate}`)) delete info.records[k];
+                        });
+                        selectedDateCol = null;
+                        saveData();
+                        renderAttendanceTable();
+                        showToast(`日付「${targetDate}」を削除しました`);
+                    }
+                );
+            };
+
+            // タブ2：修得済み単位更新
+            document.getElementById('btnUpdateEarnedCredits').onclick = () => {
+                if (!selectedStudentTab2) return;
+                const val = parseInt(document.getElementById('nudEarnedCredits').value, 10);
+                if (isNaN(val) || val < 0 || val > 300) return;
+                state.studentEarnedCredits[selectedStudentTab2] = val;
+                saveData();
+                renderStudentDetail();
+                showToast(`「${selectedStudentTab2}」の修得済み単位を ${val}単位 に更新しました`);
+            };
+
+            // タブ3：学生名入力・追加・削除
+            const txtStudent = document.getElementById('txtEnrollStudent');
+            txtStudent.oninput = () => {
+                selectedStudentTab3 = txtStudent.value.trim();
+                renderEnrollCheckboxes();
+            };
+            txtStudent.onkeydown = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    document.getElementById('btnAddStudent').click();
+                }
+            };
+
+            document.getElementById('btnAddStudent').onclick = () => {
+                const name = txtStudent.value.trim();
+                if (!name) return;
+                const statusEl = document.getElementById('lblEnrollStatus');
+                if (!state.studentMaster.includes(name)) {
+                    state.studentMaster.push(name);
+                    saveData();
+                    selectedStudentTab3 = name;
+                    renderEnrollTab();
+                    statusEl.textContent = `学生「${name}」を追加しました。`;
+                } else {
+                    selectedStudentTab3 = name;
+                    renderEnrollTab();
+                    statusEl.textContent = `学生「${name}」はすでに登録されています。`;
+                }
+            };
+
+            document.getElementById('btnDeleteEnrollStudent').onclick = () => {
+                const student = selectedStudentTab3;
+                if (!student || !getAllStudentNames().includes(student)) {
+                    showToast('削除する学生を左の一覧から選択してください。');
+                    return;
+                }
+                showConfirm(
+                    '学生の削除確認',
+                    `学生「${student}」をすべての授業と出席記録から削除しますか？`,
+                    () => {
+                        state.studentMaster = state.studentMaster.filter(s => s !== student);
+                        delete state.studentEarnedCredits[student];
+                        Object.values(state.classData).forEach(info => {
+                            info.students = info.students.filter(s => s !== student);
+                            Object.keys(info.records).forEach(k => {
+                                if (k.startsWith(`${student}\t`)) delete info.records[k];
+                            });
+                        });
+                        selectedStudentTab3 = null;
+                        txtStudent.value = '';
+                        saveData();
+                        renderEnrollTab();
+                        document.getElementById('lblEnrollStatus').textContent = `学生「${student}」を削除しました。`;
+                    }
+                );
+            };
+
+            document.getElementById('btnSelectAllClasses').onclick = () => {
+                document.querySelectorAll('.enroll-class-cb').forEach(cb => cb.checked = true);
+            };
+            document.getElementById('btnClearAllClasses').onclick = () => {
+                document.querySelectorAll('.enroll-class-cb').forEach(cb => cb.checked = false);
+            };
+
+            const txtClass = document.getElementById('txtClassName');
+            txtClass.onkeydown = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    document.getElementById('btnAddClass').click();
+                }
+            };
+            document.getElementById('btnAddClass').onclick = () => {
+                const name = txtClass.value.trim();
+                if (!name) return;
+                const credits = parseInt(document.getElementById('nudAddCredits').value, 10) || 0;
+                if (!state.classData[name]) {
+                    state.classData[name] = { credits, students: [], dates: [], records: {} };
+                    if (!state.classOrder.includes(name)) state.classOrder.push(name);
+                    saveData();
+                    renderEnrollTab();
+                    document.getElementById('lblEnrollStatus').textContent = `授業「${name}（${credits}単位）」を追加しました。`;
+                } else {
+                    showToast(`授業「${name}」はすでに存在します`);
+                }
+                txtClass.value = '';
+                txtClass.focus();
+            };
+
+            document.getElementById('btnSaveEnroll').onclick = () => {
+                const student = txtStudent.value.trim();
+                if (!student) {
+                    showToast('学生名を入力または選択してください。');
+                    return;
+                }
+                if (!state.studentMaster.includes(student)) {
+                    state.studentMaster.push(student);
+                }
+
+                let enrolledCount = 0;
+                document.querySelectorAll('.enroll-class-cb').forEach(cb => {
+                    const className = cb.dataset.className;
+                    const info = state.classData[className];
+                    if (!info) return;
+
+                    if (cb.checked) {
+                        if (!info.students.includes(student)) {
+                            info.students.push(student);
+                            info.students.sort((a, b) => {
+                                const posA = state.studentMaster.indexOf(a);
+                                const posB = state.studentMaster.indexOf(b);
+                                return (posA >= 0 ? posA : Number.MAX_SAFE_INTEGER) - (posB >= 0 ? posB : Number.MAX_SAFE_INTEGER);
+                            });
+                        }
+                        enrolledCount++;
+                    } else {
+                        if (info.students.includes(student)) {
+                            info.students = info.students.filter(s => s !== student);
+                            Object.keys(info.records).forEach(k => {
+                                if (k.startsWith(`${student}\t`)) delete info.records[k];
+                            });
+                        }
+                    }
+                });
+
+                selectedStudentTab3 = student;
+                saveData();
+                renderEnrollTab();
+                document.getElementById('lblEnrollStatus').textContent = `「${student}」の履修を保存しました（${enrolledCount}科目）`;
+            };
+
+            document.getElementById('btnDeleteEnrollClass').onclick = () => {
+                const className = selectedClassTab3;
+                if (!className || !state.classData[className]) {
+                    showToast('削除する授業を一覧から選択してください。');
+                    return;
+                }
+                showConfirm(
+                    '授業の削除確認',
+                    `授業「${className}」と、その出席記録をすべて削除しますか？`,
+                    () => {
+                        delete state.classData[className];
+                        state.classOrder = state.classOrder.filter(c => c !== className);
+                        if (selectedClassName === className) {
+                            selectedClassName = null;
+                            selectedDateCol = null;
+                            selectedStudentRowTab1 = null;
+                        }
+                        selectedClassTab3 = null;
+                        saveData();
+                        renderEnrollTab();
+                        document.getElementById('lblEnrollStatus').textContent = `授業「${className}」を削除しました。`;
+                    }
+                );
+            };
+
+            // OneDriveへ保存（iPadでは共有シートを直接開き、PCではダウンロード保存）
+            document.getElementById('btnExportTxt').onclick = async () => {
+                try {
+                    const txtContent = buildCSharpTxt();
+                    const file = new File([txtContent], 'attendance_table_data.txt', { type: 'text/plain' });
+
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        try {
+                            await navigator.share({ files: [file] });
+                            showToast('共有メニューからOneDriveへ保存できます');
+                            return;
+                        } catch (shareErr) {
+                            if (shareErr && shareErr.name === 'AbortError') {
+                                return;
+                            }
+                        }
+                    }
+
+                    const blob = new Blob([txtContent], { type: 'text/plain;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'attendance_table_data.txt';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    showToast('PC互換TXT（attendance_table_data.txt）を保存しました');
+                } catch (err) {
+                    showToast('ファイルの保存に失敗しました');
+                }
+            };
+
+            // JSON保存
+            document.getElementById('btnExportJson').onclick = () => {
+                try {
+                    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'attendance_data.json';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    showToast('JSONファイルを保存しました');
+                } catch (err) {
+                    showToast('JSONの保存に失敗しました');
+                }
+            };
+
+            // データ読込（TXT / JSON 両対応）
+            document.getElementById('inputImportFile').onchange = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    try {
+                        const text = ev.target.result;
+                        let imported = null;
+
+                        if (file.name.toLowerCase().endsWith('.txt') || !text.trim().startsWith('{')) {
+                            imported = parseCSharpTxt(text);
+                            if (Object.keys(imported.classData).length === 0 && imported.studentMaster.length === 0) {
+                                throw new Error('有効なデータが見つかりません');
+                            }
+                        } else {
+                            const parsed = JSON.parse(text);
+                            if (!parsed || typeof parsed !== 'object' || !parsed.classData) {
+                                throw new Error('形式が不正です');
+                            }
+                            imported = {
+                                classData: parsed.classData || {},
+                                classOrder: Array.isArray(parsed.classOrder) ? parsed.classOrder : Object.keys(parsed.classData || {}),
+                                studentMaster: Array.isArray(parsed.studentMaster) ? parsed.studentMaster : [],
+                                studentEarnedCredits: parsed.studentEarnedCredits || {}
+                            };
+                        }
+
+                        state = imported;
+                        selectedClassName = null;
+                        selectedDateCol = null;
+                        selectedStudentRowTab1 = null;
+                        selectedStudentTab2 = null;
+                        selectedStudentTab3 = null;
+                        selectedClassTab3 = null;
+                        saveData();
+                        switchTab(activeTab);
+                        showToast('データを読み込みました');
+                    } catch (err) {
+                        showToast('データの読み込みに失敗しました。ファイル形式を確認してください。');
+                    }
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+            };
+        }
+
+        // =================================================================
+        // 初期化
+        // =================================================================
+        (function init() {
+            const today = new Date();
+            const yyyy = today.getFullYear();
+            const mm = String(today.getMonth() + 1).padStart(2, '0');
+            const dd = String(today.getDate()).padStart(2, '0');
+            document.getElementById('dtpDate').value = `${yyyy}-${mm}-${dd}`;
+
+            loadLocalData();
+            bindEvents();
+            switchTab('tab-class');
+        })();
+    </script>
+</body>
+</html>
